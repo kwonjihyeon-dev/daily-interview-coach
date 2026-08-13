@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Question } from "@daily-interview-coach/shared-types";
+import styles from "../paperCard.module.scss";
+import { QuestionCard } from "./QuestionCard";
 
 /**
  * 대상 스펙: .claude/artifacts/spec/질문-생성_spec.md (v2) "프론트엔드 — 신규 /today 페이지
@@ -58,20 +60,43 @@ export function EmptyQuestionState() {
   }
 
   if (status === "ready" && question) {
-    return <p>{question.text}</p>;
+    return <QuestionCard question={question} eyebrow="새로 만든 질문" />;
   }
 
+  const isGenerating = status === "generating";
+
   return (
-    <div>
-      <p>질문 생성에 문제가 있어요. 한번 더 시도해주세요</p>
-      {errorMessage && <p>{errorMessage}</p>}
-      <button
-        type="button"
-        onClick={() => void regenerateQuestions()}
-        disabled={status === "generating"}
-      >
-        {status === "generating" ? "생성 중..." : "다시 시도"}
-      </button>
+    <div className={`${styles.card} relative w-full max-w-xl p-8 sm:p-10`}>
+      <span aria-hidden className={styles.cornerFold} />
+      <div className={`${styles.ticket} space-y-6`}>
+        <div className="space-y-1.5">
+          <p className="flex items-center gap-1.5 text-xs font-medium tracking-[0.2em] text-mute">
+            <span aria-hidden className="inline-block h-1.5 w-1.5 rounded-full bg-mute" />
+            대기 중
+          </p>
+          <p className="font-display text-lg font-semibold leading-snug text-ink">
+            질문 생성에 문제가 있어요. 한번 더 시도해주세요
+          </p>
+          <p className="text-sm leading-relaxed text-mute">
+            이력서를 다시 읽고 새 질문을 만들어옵니다. 20초쯤 걸릴 수 있어요.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void regenerateQuestions()}
+          disabled={isGenerating}
+          className="w-full rounded-sm bg-indigo px-4 py-2.5 text-sm font-medium text-paper transition-colors hover:enabled:bg-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo disabled:cursor-not-allowed disabled:bg-ink/20 disabled:text-mute"
+        >
+          {isGenerating ? "생성 중..." : "다시 시도"}
+        </button>
+
+        {errorMessage && (
+          <p role="alert" className="rounded-sm bg-clay-dim px-3 py-2 text-sm text-clay">
+            {errorMessage}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

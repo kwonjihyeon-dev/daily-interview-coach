@@ -6,6 +6,10 @@ PRD([`prd.md`](./prd.md)) 기준 현재 상태와 다음 액션만 기록합니�
 
 Phase 0(모노레포 스캐폴딩)·Phase 1(Supabase 프로젝트/스키마/CLI 마이그레이션)이 끝났고, Phase 2~3은 아래 4개 기능이 백엔드+UI 모두 구현된 상태다 — **이력서 업로드**, **이메일 기반 방문자 게이트 v2**, **AI 질문 생성**, **클라이언트 데이터 계층 서버 우선 전환**. 각 기능의 결정 근거와 구현 내역은 `.claude/artifacts/{spec,test,developer}/` 산출물과 git 로그 참고. 현재 테스트는 web 109 / api 85 전부 Green, typecheck 통과.
 
+**2026-08-13 로컬에서 end-to-end 확인됨**: 게이트 인증 → 이력서 업로드 → Bedrock 질문 생성까지 실제로 동작한다(`questions` 테이블에 `origin='ai'` 15행 생성, 이력서 내용을 반영한 질문). 그 전까지 막고 있던 건 코드가 아니라 AWS IAM 권한이었다(아래 "로컬 셋업 함정" 참고).
+
+게이트·오늘의 질문 화면은 이력서 화면의 "Prep Desk / Boarding Pass" 디자인 시스템으로 정비됐다 — 카드 프리미티브는 `apps/web/src/app/paperCard.module.scss`, 화면 공통 셸은 `globals.css`의 `.screen-shell`(콘텐츠 중심을 뷰포트 35%에 두고 `dvh` 사용 — 모바일 키보드 대응), 질문 표시는 `today/QuestionCard.tsx`가 공유한다.
+
 **서 있는 결정**
 
 - **Phase 2~3 순서**: 백엔드 API를 전부 끝내고 UI를 붙이는 대신, 기능별로 **UI + 백엔드를 함께(vertical slice)** 진행. AI 답변 피드백은 답변이 쌓인 뒤에나 의미가 있어 가장 마지막
@@ -13,15 +17,14 @@ Phase 0(모노레포 스캐폴딩)·Phase 1(Supabase 프로젝트/스키마/CLI 
 
 **열려 있는 문제**
 
-- ⚠️ **Bedrock 연동이 현재 로컬에서 동작하지 않는다.** 질문 생성이 500으로 실패 — 아래 "전환 후 남은 일" 참고. (이전에 "연동 확인됨"으로 기록돼 있었으나 2026-08-12 재현 실패)
-- ⚠️ **prefetch 미답변 카운트 쿼리 미검증** — PostgREST `answers!left` + `.is("answers.id", null)` 조합이 실제 Supabase DB에서 의도대로 도는지 확인 안 됨(테스트는 mock으로만 통과). 위 500의 두 번째 후보 원인이기도 함
+- ⚠️ **prefetch 미답변 카운트 쿼리 미검증** — PostgREST `answers!left` + `.is("answers.id", null)` 조합이 실제 Supabase DB에서 의도대로 도는지 확인 안 됨(테스트는 mock으로만 통과). 지금은 `answers`가 0행이라 맞고 틀림을 구분할 수 없다 — **답변 저장 기능이 붙어 실제 답변이 쌓인 뒤에 검증할 것**
 
 ## 다음 액션 (순서대로)
 
-1. **`POST /api/questions/generate` 500 원인 규명** — 아래 "전환 후 남은 일" 참고. 다음 기능을 얹기 전에 현재 플로우가 끝까지 도는지부터 확인
+1. **답변 저장 + 스트릭 갱신** — 아래 별도 절. **AI 피드백보다 반드시 먼저**. 명세 작성 완료(`.claude/artifacts/spec/답변-저장_spec.md`), 승인 후 test-architect 단계
 2. **게이트 401 안내 누락 버그 수정** — 아래 별도 절
 3. **`.claude/artifacts/review/` 문서 2개 갱신** — 아래 별도 절
-4. **AI 답변 피드백 API + UI**
+4. **AI 답변 피드백 API + UI** — 1번이 끝나야 착수 가능
 5. **Phase 4 배포 — EC2 코로케이션** (nginx로 `/api`를 같은 도메인에, Express는 `127.0.0.1:3001` 바인딩). 착수 전 체크: ① AWS Budget Alert 설정 ② 로컬에서 `next build && next start` 프로덕션 빌드 확인. 상시 과금이므로 기능 구현이 끝난 뒤에 켠다 — 조기 배포로 얻을 환경 차이 검증이 코로케이션(동일 오리진)에선 거의 없음
 6. **Notion 연동** — 2차로 미룸 (백엔드+UI 둘 다 필요하고, 질문 생성/피드백 어느 쪽에도 기능적 의존성이 없어 순서상 이유가 없음. 이력서 하나만으로도 vertical slice 검증 가능)
 
@@ -37,14 +40,16 @@ Phase 0(모노레포 스캐폴딩)·Phase 1(Supabase 프로젝트/스키마/CLI 
 
 **아직 확인 못 한 것**:
 
-- **`POST /api/questions/generate`가 500** — 정상 이메일로 게이트/업로드까지 통과한 뒤 질문 생성에서 실패. **가장 유력한 원인은 AWS 자격증명 부재**: `apps/api/.env`에 `AWS_REGION`/`BEDROCK_MODEL_ID`만 있고 `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`가 없으며 `~/.aws`도 없다. `bedrockClient.ts:14`가 `new BedrockRuntimeClient({ region })`으로 기본 자격증명 체인에 의존하므로 자격증명을 못 찾으면 던진다. **미확정** — `pnpm dev`의 api 터미널에 찍히는 `[questions] generate 처리 중 오류:`(questions.ts:129) 실제 에러로 확인할 것. 자격증명 문제가 아니라면 위 ⚠️ prefetch 쿼리 미검증 건이 다음 후보
 - **`bodySizeLimit` 실제 동작** — 5MB 파일 업로드가 프레임워크 레벨에서 거부되지 않는지 (설정값이 `experimental.serverActions.bodySizeLimit`에 정확히 들어간 것은 확인됨)
 - **게이트 통과 시 중복 네비게이션 여부** — Server Action의 쿠키 set이 `/gate` 자동 재렌더링을 유발하고, 이게 `GateForm`의 `router.replace`와 겹치는지 (기능적 문제는 없을 것으로 예상하나 콘솔 경고 확인 필요)
 - **브라우저가 `localhost:3001`을 직접 호출하지 않는지** — DevTools Network에서 전 플로우 중 `:3001` 요청이 0건이어야 함 (이번 전환의 본질)
 
 **테스트로 방어되지 않는 3개 지점**은 `.claude/artifacts/test/클라이언트-데이터-계층-전환_test.md`의 "v1에서 제거한 테스트 케이스와 그 이유" 절 참고.
 
-**로컬 실행 시 주의**: `apps/web/.env.local`이 필요하다(`API_BASE_URL`). 없으면 모든 요청이 `undefined/api/...`로 나가 "일시적인 오류가 발생했습니다"만 뜬다. `cp apps/web/.env.example apps/web/.env.local` 후 dev 서버 재시작.
+**로컬 셋업 함정 두 개** (둘 다 겪고 해결함, 새 환경에서 재발 가능)
+
+1. `apps/api/.env`에 **AWS 자격증명이 필요하다** — `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`. 없으면 질문 생성이 500(`CredentialsProviderError`)이고, 키만 넣고 IAM 정책(`bedrock:InvokeModel`, `Resource: "*"`)을 안 붙이면 403 `AccessDeniedException`이 난다. 원본 AWS 에러는 `GenerationFailedError`가 감싸서 HTTP 응답에 안 보이므로 `InvokeModelCommand`를 직접 호출해 확인할 것. ⚠️ `apps/api/.env.example`에 이 두 키가 없어서 예제만 보고 세팅하면 다시 빠진다 — 프로덕션은 IAM Role을 쓰므로(PRD 3.1) "로컬 개발 전용" 주석과 함께 추가하는 게 맞다(미반영).
+2. `apps/web/.env.local`이 필요하다(`API_BASE_URL`). 없으면 모든 요청이 `undefined/api/...`로 나가 "일시적인 오류가 발생했습니다"만 뜬다. `cp apps/web/.env.example apps/web/.env.local` 후 dev 서버 재시작.
 
 ## 게이트 401 안내 누락 버그 (수정 필요)
 

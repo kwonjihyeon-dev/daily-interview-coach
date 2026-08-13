@@ -52,19 +52,37 @@ export function GateForm({ nextPath }: GateFormProps) {
   }
 
   return (
-    <form onSubmit={submitForm} noValidate>
-      <label htmlFor="gate-email">이메일</label>
-      <input
-        id="gate-email"
-        type="email"
-        required
-        value={email}
-        onChange={(event) => setEmail(event.target.value)}
-      />
-      <button type="submit" disabled={isSubmitting}>
+    <form onSubmit={submitForm} noValidate className="space-y-6">
+      <div className="space-y-2">
+        <label htmlFor="gate-email" className="block text-sm font-medium text-ink">
+          이메일
+        </label>
+        <input
+          id="gate-email"
+          type="email"
+          required
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          disabled={isSubmitting}
+          autoComplete="email"
+          placeholder="name@example.com"
+          className="block w-full rounded-sm border border-ink/15 bg-paper px-3 py-2.5 text-sm text-ink transition-colors placeholder:text-mute/70 focus:border-indigo focus:outline-none focus:ring-2 focus:ring-indigo/20 disabled:opacity-60"
+        />
+      </div>
+
+      <button
+        type="submit"
+        disabled={isSubmitting}
+        className="w-full rounded-sm bg-indigo px-4 py-2.5 text-sm font-medium text-paper transition-colors hover:enabled:bg-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo disabled:cursor-not-allowed disabled:bg-ink/20 disabled:text-mute"
+      >
         제출
       </button>
-      {errorMessage && <p role="alert">{errorMessage}</p>}
+
+      {errorMessage && (
+        <p role="alert" className="rounded-sm bg-clay-dim px-3 py-2 text-sm text-clay">
+          {errorMessage}
+        </p>
+      )}
     </form>
   );
 }

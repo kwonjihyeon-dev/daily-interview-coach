@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { sanitizeNextPath } from "../../lib/sanitizeNextPath";
 import { VISITOR_COOKIE_NAME, isValidVisitorEmailCookieValue } from "../../lib/visitorCookie";
+import styles from "../paperCard.module.scss";
 import { GateForm } from "./GateForm";
 
 /**
@@ -26,11 +27,32 @@ export default async function GatePage(props: GatePageProps) {
   const nextPath = sanitizeNextPath(searchParams.next);
 
   return (
-    <main>
-      {searchParams.reason === "expired" && (
-        <p>인증이 만료되었습니다. 이메일을 다시 입력해주세요.</p>
-      )}
-      <GateForm nextPath={nextPath} />
+    <main className="screen-shell">
+      <div className={`${styles.card} relative w-full max-w-md p-8 sm:p-10`}>
+        <span aria-hidden className={styles.cornerFold} />
+        <div className={`${styles.ticket} space-y-6`}>
+          <div className="space-y-1.5">
+            <p className="flex items-center gap-1.5 text-xs font-medium tracking-[0.2em] text-mute">
+              <span aria-hidden className="inline-block h-1.5 w-1.5 rounded-full bg-indigo" />
+              출입 확인 · ACCESS
+            </p>
+            <h1 className="font-display text-xl font-semibold leading-snug text-ink">
+              등록된 이메일을 입력하세요
+            </h1>
+            <p className="text-sm leading-relaxed text-mute">
+              한 사람을 위해 만든 도구예요. 등록된 주소만 들어올 수 있습니다.
+            </p>
+          </div>
+
+          {searchParams.reason === "expired" && (
+            <p className="rounded-sm bg-clay-dim px-3 py-2 text-sm leading-relaxed text-clay">
+              인증이 만료되었습니다. 이메일을 다시 입력해주세요.
+            </p>
+          )}
+
+          <GateForm nextPath={nextPath} />
+        </div>
+      </div>
     </main>
   );
 }

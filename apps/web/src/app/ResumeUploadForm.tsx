@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import type { Source } from "@daily-interview-coach/shared-types";
-import styles from "./ResumeUploadForm.module.scss";
+import styles from "./paperCard.module.scss";
 import { uploadResume } from "./resumeActions";
 
 /**

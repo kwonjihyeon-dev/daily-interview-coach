@@ -1,6 +1,10 @@
-// "Prep Desk / Boarding Pass" 컨셉의 디테일 — Tailwind 유틸리티로 표현하기 번거로운
-// 종이 카드 질감(코너 접힘, 티켓 절취선)과 등장 모션만 SCSS로 분리했다.
-// 색상은 Tailwind @theme(globals.css)이 :root에 노출한 CSS 변수를 그대로 재사용한다.
+// "Prep Desk / Boarding Pass" 컨셉의 공유 카드 프리미티브.
+// Tailwind 유틸리티로 표현하기 번거로운 종이 카드 질감(코너 접힘, 티켓 절취선)과
+// 등장 모션만 SCSS로 분리했다. 색상은 Tailwind @theme(globals.css)이 :root에 노출한
+// CSS 변수를 그대로 재사용한다.
+//
+// 원래 ResumeUploadForm.module.scss에만 있던 것을 게이트/오늘의 질문 화면이 같은
+// 시각 언어를 쓰도록 공유 모듈로 옮겼다 — 세 화면에 같은 SCSS를 복제하지 않기 위함.
 
 $corner-fold-size: 1.375rem;
 
@@ -42,6 +46,8 @@ $corner-fold-size: 1.375rem;
   );
 }
 
+// 티켓의 '절취선' — 카드가 실제로 두 부분(제출한 것 / 다음 할 것)으로 나뉠 때만 쓴다.
+// 나눌 대상이 없는 화면에 넣으면 뜯을 수 없는 절취선이 되어 의미가 비므로 쓰지 않는다.
 .perforation {
   position: relative;
   height: 0;
@@ -81,5 +87,24 @@ $corner-fold-size: 1.375rem;
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+  }
+}
+
+// 질문 텍스트 앞에 붙는 인용 부호. 질문이 '전달받은 말'이라는 걸 드러내는 장치라
+// 카드 안에서 유일하게 크기를 키운 장식이고, 내용을 가리지 않도록 흐리게 둔다.
+.quoteMark {
+  // 부호가 앉을 왼쪽 거터를 텍스트 쪽에서 확보한다 — 부호를 음수 left로만 밀어내면
+  // 첫 글자 위에 겹쳐 렌더된다.
+  padding-left: 1.6rem;
+
+  &::before {
+    content: "“";
+    position: absolute;
+    top: -0.6rem;
+    left: 0;
+    font-size: 2.75rem;
+    line-height: 1;
+    color: color-mix(in srgb, var(--color-ink) 16%, transparent);
+    pointer-events: none;
   }
 }

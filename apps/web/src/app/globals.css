@@ -27,3 +27,23 @@ body {
     background-color: var(--color-stone);
     color: var(--color-ink);
 }
+
+/*
+ * 화면 공통 셸. 카드 하나가 화면 전체를 차지하는 세 화면(이력서 접수, 게이트,
+ * 오늘의 질문)이 같은 위치에 뜨도록 공유한다.
+ *
+ * 세로 위치는 정중앙(50%)이 아니라 35% 지점이다 — 모바일에서 입력 시 키보드가
+ * 올라오면 정중앙 배치는 카드가 가려지거나 밀려나기 때문. `justify-content: center`
+ * 상태에서 아래쪽에만 30dvh를 더 주면 콘텐츠 중심이 (100% - 30%) / 2 = 35% 지점에
+ * 온다. 높이 단위로 vh가 아닌 dvh를 쓰는 이유는 모바일 브라우저의 주소창이
+ * 접히고 펴질 때 실제 보이는 높이를 따라가야 하기 때문.
+ */
+.screen-shell {
+    display: flex;
+    min-height: 100dvh;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2rem;
+    padding: 2rem 1rem calc(2rem + 30dvh);
+}
