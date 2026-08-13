@@ -19,7 +19,21 @@
 | 목표 | 이력서/Notion 링크 기반 맞춤 질문 생성 → 매일 질문 노출 → 답변 저장 → 스트릭 추적 |
 | 사용자 | 본인 1인 (인증은 최소한으로) |
 | 1차 범위 | ① 입력 페이지(이력서 업로드 + Notion 링크) → AI 질문 생성 ② 오늘의 질문 + 답변 저장 ③ 스트릭 트래커 ④ 기록 조회/내보내기 ⑤ AI 답변 피드백 (온디맨드) ⑥ 일일 리마인더 (PWA 푸시, 고정 시간) |
-| 2차 이후 | 다중 사용자, 질문 난이도/카테고리 조정, 면접관 피드백 시뮬레이션(실시간 모의면접) 등 |
+| 2차 이후 | 다중 사용자, 질문 난이도/카테고리 조정, 면접관 피드백 시뮬레이션(실시간 모의면접), **답변 개선 루프**(아래 2.1) 등 |
+
+### 2.1 답변 개선 루프 (2차 아이디어, 2026-08-13 기록)
+
+한 질문에 대한 답변을 **여러 버전으로 남겨** 회고할 수 있게 한다.
+
+**핵심은 버전 저장 자체가 아니라 학습 루프를 닫는 것**이다. 현재 4절 플로우는 "답변 저장 → AI 피드백"까지만 있고 그 피드백을 반영해 다시 답하는 단계가 없어, 피드백이 읽고 끝나는 소모품이 된다. `답변 → 피드백 → 개선한 답변 → 나란히 비교`가 되어야 이 앱이 목표하는 "연습"이 실제로 측정 가능한 형태가 된다. 같은 질문에 대한 답이 어떻게 달라졌는지가 성장의 가장 직접적인 증거인데, 1차 모델(질문 1 : 답변 1, 덮어쓰기)은 그 데이터를 구조적으로 지운다.
+
+**설계 시 주의**
+
+- **모든 저장을 버전으로 남기지 않는다.** 오타 수정까지 쌓이면 히스토리가 노이즈가 된다. "피드백을 보고 개선해서 다시 답한다" 같은 명시적 행동일 때만 새 버전을 만든다.
+- 1차에서 `answers.question_id`에 UNIQUE 제약을 건다(질문 1 : 답변 1 강제, 동시 제출 레이스 방어). 버전을 도입하려면 **이 제약을 푸는 마이그레이션이 필요**하다. 마이그레이션 한 줄이라 미리 대비할 이유는 없고(YAGNI), 착수 시점에 인지만 하면 된다.
+- 부수 효과로 `answer_feedback.answer_id`의 의미가 명확해진다 — 피드백이 "실제로 평가한 그 버전"에 붙는다. 현재 구조는 답변을 덮어쓰면 피드백이 평가한 원문이 사라져 피드백만 붕 뜬다.
+
+**의존**: AI 답변 피드백과 회고 화면(4절 6번)이 모두 구현된 뒤에 착수 가능.
 
 ---
 
@@ -225,8 +239,8 @@ daily-interview-coach/        (turborepo, pnpm workspaces)
 users            (id, email, created_at)                — 1인 운영이라 단순 고정 레코드로 시작 가능
 sources          (id, user_id, type[resume|notion], raw_text, source_url, created_at)
 questions        (id, user_id, source_id nullable, category, text, origin[seed|ai], created_at)
-answers          (id, question_id, user_id, body, answered_at)
-answer_feedback  (id, answer_id, feedback_text, requested_at)  — 사용자가 "AI 피드백 받기"를 누른 경우에만 생성
+answers          (id, question_id, user_id, body, created_at)
+answer_feedback  (id, answer_id, feedback_text, created_at)  — 사용자가 "AI 피드백 받기"를 누른 경우에만 생성
 streaks          (user_id, current, longest, last_date)
 push_subscriptions (id, user_id, endpoint, keys_json, created_at)  — PWA 푸시 구독 정보 (3.8)
 ```

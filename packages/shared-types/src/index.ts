@@ -26,14 +26,14 @@ export interface Answer {
   questionId: string;
   userId: string;
   body: string;
-  answeredAt: string;
+  createdAt: string;
 }
 
 export interface AnswerFeedback {
   id: string;
   answerId: string;
   feedbackText: string;
-  requestedAt: string;
+  createdAt: string;
 }
 
 export interface Streak {
