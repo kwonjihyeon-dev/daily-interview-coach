@@ -111,7 +111,7 @@ describe("GatePage", () => {
       expect(screen.getByTestId("gate-form-stub")).toBeInTheDocument();
     });
 
-    it("reason=expired이면 폼 위에 만료 안내 배너를 표시한다", async () => {
+    it("reason=expired이면 폼 위에 재인증 안내 배너를 표시한다", async () => {
       // Given
       cookieStoreMock.get.mockReturnValue(undefined);
 
@@ -121,7 +121,27 @@ describe("GatePage", () => {
 
       // Then
       expect(
-        screen.getByText("인증이 만료되었습니다. 이메일을 다시 입력해주세요."),
+        screen.getByText("인증 정보를 확인할 수 없습니다. 등록된 이메일을 다시 입력해주세요."),
+      ).toBeInTheDocument();
+    });
+
+    it("형식이 유효한 쿠키가 있어도 reason=expired이면 리다이렉트하지 않고 폼과 배너를 렌더한다", async () => {
+      // Given: 형식은 통과하지만 apps/api가 거부한(=DB에 없는) 이메일이 쿠키에 남아 있는 상황.
+      // 이 조합이 실제로 깨지던 케이스인데, 기존 배너 테스트는 쿠키를 undefined로 두고 돌아
+      // 한 번도 실행되지 않았다.
+      cookieStoreMock.get.mockReturnValue({ value: "stale@example.com" });
+
+      // When
+      const jsx = await GatePage({
+        searchParams: Promise.resolve({ reason: "expired", next: "/today" }),
+      });
+      render(jsx as ReactElement);
+
+      // Then: 리다이렉트로 튕겨내지 않고, 사용자가 빠져나올 수 있도록 폼과 안내를 함께 보여준다.
+      expect(redirectMock).not.toHaveBeenCalled();
+      expect(screen.getByTestId("gate-form-stub")).toBeInTheDocument();
+      expect(
+        screen.getByText("인증 정보를 확인할 수 없습니다. 등록된 이메일을 다시 입력해주세요."),
       ).toBeInTheDocument();
     });
 
@@ -135,7 +155,7 @@ describe("GatePage", () => {
 
       // Then
       expect(
-        screen.queryByText("인증이 만료되었습니다. 이메일을 다시 입력해주세요."),
+        screen.queryByText("인증 정보를 확인할 수 없습니다. 등록된 이메일을 다시 입력해주세요."),
       ).not.toBeInTheDocument();
     });
   });

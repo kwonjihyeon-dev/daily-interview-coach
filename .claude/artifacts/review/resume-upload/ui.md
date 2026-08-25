@@ -2,7 +2,8 @@
 
 - **목적**: 결함 찾기(audit)가 아니라 **이해(comprehension)** — `ResumeUploadForm.tsx`가 무엇을 하는지 머릿속에 지도 그리기
 - **대상 파일**: `apps/web/src/app/ResumeUploadForm.tsx`, 진입점 `apps/web/src/app/page.tsx`
-- **관련 스펙**: `이력서-업로드-UI_spec.md`(v1.1), `질문-생성_spec.md`(v2)
+- **관련 스펙**: `이력서-업로드-UI_spec.md`(v1.1), `질문-생성_spec.md`(v2), `클라이언트-데이터-계층-전환_spec.md`
+- **줄 번호는 적지 않는다**: 이전 버전은 본문에 줄 번호를 박아뒀는데 코드가 바뀔 때마다 조용히 낡았다(실제로 4절 설명이 한동안 틀린 채 방치됐다). 함수·상태 이름으로만 가리킨다.
 
 ## 0. 먼저 알아둘 것 — 한 파일에 스펙이 둘 겹쳐 있다
 
@@ -15,11 +16,13 @@
 
 ## 1. 읽는 순서 (위→아래가 곧 이해 순서)
 
-1. **파일 상단 주석(8–24행)** — 아키텍처(브라우저가 apps/api 직접 호출)와 상태 설계 의도 요약. 여기부터.
-2. **모듈 상수·순수 함수(26–52행)** — `validateResumeFile`(검증), `buildResumePreview`(100자 미리보기), `formatFileSize`. 상태와 무관한 순수 로직이라 부담 없음.
-3. **상태 선언(55–74행)** — 이 컴포넌트의 심장 (2번 지도 참고).
-4. **흐름 함수 5개** — `selectFile`(124) → `uploadResume`(139) → `generateQuestions`(76)+`useEffect`(116) → `resetForm`(180) → `proceedToToday`(190).
-5. **렌더 분기(195행~)** — `uploadedSource` 유무로 성공 패널 vs 폼.
+1. **파일 상단 주석** — 아키텍처(Server Action + Route Handler)와 상태 설계 의도 요약. 여기부터.
+2. **모듈 상수·순수 함수** — `validateResumeFile`(검증), `buildResumePreview`(100자 미리보기), `formatFileSize`. 상태와 무관한 순수 로직이라 부담 없음.
+3. **상태 선언** — 이 컴포넌트의 심장 (2번 지도 참고).
+4. **흐름 함수 5개** — `selectFile` → `submitResumeUpload` → `generateQuestions`+`useEffect` → `resetForm` → `proceedToToday`.
+5. **렌더 분기** — `uploadedSource` 유무로 성공 패널 vs 폼.
+
+> `submitResumeUpload`는 **폼 제출 핸들러**이고, 거기서 호출하는 `uploadResume`은 **Server Action**(`./resumeActions`)이다. 이름이 헷갈리기 쉬운데, 원래 로컬 핸들러가 `uploadResume`이었다가 Server Action과 이름이 겹쳐 핸들러 쪽을 리네임했다.
 
 ## 2. 상태 지도 (여기만 이해하면 절반은 끝)
 
@@ -43,10 +46,10 @@
 파일 선택 ─selectFile─▶ validateResumeFile
                          ├ 통과 → errorSource=null (제출 가능)
                          └ 실패 → errorMessage+errorSource="client" (버튼 잠김)
-제출 클릭 ─uploadResume─▶ POST /api/sources/resume
-                         ├ 401 → router.replace("/gate...")
-                         ├ 실패 → errorMessage+errorSource="server" (재시도 가능)
-                         └ 201 → setUploadedSource(...)   ← 화면이 성공 패널로 전환
+제출 클릭 ─submitResumeUpload─▶ uploadResume(FormData)  ※ Server Action
+                         ├ kind:"unauthenticated" → router.replace(redirectTo)
+                         ├ kind:"failed" → errorMessage+errorSource="server" (재시도 가능)
+                         └ kind:"success" → setUploadedSource(...)  ← 화면이 성공 패널로 전환
                                      │
        (자동) uploadedSource 변화 ─useEffect─▶ generateQuestions()
                          ├ generating → "질문을 생성 중입니다"
@@ -58,12 +61,24 @@
 
 ## 4. 처음 보면 갸웃할 관용구 2개 (이해의 함정)
 
-- **70–71행 `uploadedSourceRef.current = uploadedSource;` (렌더 중 직접 대입)**
-  "렌더 도중 부작용 아냐?" 싶지만 아니다. `generateQuestions`가 async라, **응답이 도착한 시점엔 이미 사용자가 리셋했거나 다른 파일을 올렸을 수** 있다. 그때 낡은 응답이 화면을 덮어쓰지 않도록, 응답 도착 시점의 "최신" 값을 ref로 들고 있다가 91·110행에서 `ref.current.id !== sourceId`면 그냥 `return`한다. → **stale-response 가드**.
+- **`uploadedSourceRef`를 `useEffect`로 동기화**
+  `generateQuestions`가 async라, **응답이 도착한 시점엔 이미 사용자가 리셋했거나 다른 파일을 올렸을 수** 있다. 그때 낡은 응답이 화면을 덮어쓰지 않도록 최신 값을 ref로 들고 있다가, 응답 처리 시 `ref.current.id !== sourceId`면 그냥 `return`한다. → **stale-response 가드**.
+  ※ 예전에는 이 대입이 렌더 본문에 있었고 이 문서도 그렇게 설명했으나, React 19에서 렌더 중 ref 대입이 금지되어 `useEffect`로 옮겨졌다(`ccb8361`).
 
-- **74·116–122행 `generationRequestedSourceIdRef` + useEffect**
+- **`generationRequestedSourceIdRef` + useEffect**
   자동 트리거가 **같은 sourceId로 두 번** 안 돌게 막는 장치. React StrictMode(개발 모드)에서 effect가 2번 실행돼도 질문 생성 POST는 1회만 나가야 하니까. "이미 이 sourceId로 요청했나?"를 ref로 기억.
 
 ## 5. 서버와 어떻게 대화하나 (한 줄 모델)
 
-이 컴포넌트는 **RSC/apiClient를 안 쓴다.** `"use client"`에서 브라우저가 `NEXT_PUBLIC_API_BASE_URL`로 **직접 `fetch`** + `credentials:"include"`(쿠키 실어보냄). 업로드는 `FormData`(Content-Type 수동 설정 안 함 → 브라우저가 multipart boundary 자동 생성), 질문 생성은 JSON. — 클라이언트 "쓰기" 패턴의 실물이 이 파일이다. ⚠️ 이후 클라이언트 데이터 전략이 서버 우선(RSC 읽기 + Server Actions)으로 확정되어 이 직접 `fetch` 방식은 Server Action으로 전환 대상이다([`deploy-topology-review.md`](../../../docs/deploy-topology-review.md) 4절 참고).
+**브라우저는 `apps/api`를 직접 호출하지 않는다.** 두 요청이 각각 다른 경로로 나간다.
+
+| 요청 | 경로 | 왜 이 방식인가 |
+|---|---|---|
+| 이력서 업로드 | **Server Action** `uploadResume`(`./resumeActions`) | 변이의 기본 경로. 성공 시 페이지 재렌더링이 자연스럽게 따라온다 |
+| 질문 생성 | **Route Handler** `POST /api/questions/generate` (상대경로 `fetch`) | Bedrock 호출이 수십 초라, Server Action 큐(클라이언트당 직렬)에 넣으면 그동안 다른 액션이 전부 대기한다 |
+
+둘 다 `apps/api`로는 Next 서버가 대신 요청한다. 프로덕션에서 Express를 `127.0.0.1`에 바인딩하면 브라우저가 도달할 수 없기 때문에, 이건 선호가 아니라 필수 구조다([`deploy-topology-review.md`](../../../docs/deploy-topology-review.md) 3·4절).
+
+질문 생성 `fetch`에 `credentials:"include"`가 없는 것도 이 때문이다 — 동일 출처 요청이라 브라우저가 쿠키를 기본으로 싣는다. 업로드는 `FormData`를 그대로 Server Action에 넘긴다(Content-Type 수동 설정 없음).
+
+> ⚠️ **Server Action 바디는 기본 1MB 제한**이라 5MB 이력서를 받으려면 `next.config.js`의 `experimental.serverActions.bodySizeLimit` 설정이 필요하다. 이 값이 빠지면 업로드가 프레임워크 레벨에서 거부되어, 액션 내부 try/catch로는 잡히지 않고 호출부 catch로 떨어진다.

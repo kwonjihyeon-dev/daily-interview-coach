@@ -4,7 +4,7 @@ PRD([`prd.md`](./prd.md)) 기준 현재 상태와 다음 액션만 기록합니�
 
 ## 현재 상태
 
-Phase 0(모노레포 스캐폴딩)·Phase 1(Supabase 프로젝트/스키마/CLI 마이그레이션)이 끝났고, Phase 2~3은 아래 4개 기능이 백엔드+UI 모두 구현된 상태다 — **이력서 업로드**, **이메일 기반 방문자 게이트 v2**, **AI 질문 생성**, **클라이언트 데이터 계층 서버 우선 전환**. 각 기능의 결정 근거와 구현 내역은 `.claude/artifacts/{spec,test,developer}/` 산출물과 git 로그 참고. 현재 테스트는 web 109 / api 85 전부 Green, typecheck 통과.
+Phase 0(모노레포 스캐폴딩)·Phase 1(Supabase 프로젝트/스키마/CLI 마이그레이션)이 끝났고, Phase 2~3은 아래 5개 기능이 백엔드+UI 모두 구현된 상태다 — **이력서 업로드**, **이메일 기반 방문자 게이트 v2**, **AI 질문 생성**, **클라이언트 데이터 계층 서버 우선 전환**, **답변 저장 + 스트릭**. 각 기능의 결정 근거와 구현 내역은 `.claude/artifacts/{spec,test,developer}/` 산출물과 git 로그 참고. 현재 테스트는 web 137 / api 125 전부 Green, typecheck 통과.
 
 **2026-08-13 로컬에서 end-to-end 확인됨**: 게이트 인증 → 이력서 업로드 → Bedrock 질문 생성까지 실제로 동작한다(`questions` 테이블에 `origin='ai'` 15행 생성, 이력서 내용을 반영한 질문). 그 전까지 막고 있던 건 코드가 아니라 AWS IAM 권한이었다(아래 "로컬 셋업 함정" 참고).
 
@@ -21,12 +21,9 @@ Phase 0(모노레포 스캐폴딩)·Phase 1(Supabase 프로젝트/스키마/CLI 
 
 ## 다음 액션 (순서대로)
 
-1. **답변 저장 + 스트릭 갱신** — 아래 별도 절. **AI 피드백보다 반드시 먼저**. 명세 작성 완료(`.claude/artifacts/spec/답변-저장_spec.md`), 승인 후 test-architect 단계
-2. **게이트 401 안내 누락 버그 수정** — 아래 별도 절
-3. **`.claude/artifacts/review/` 문서 2개 갱신** — 아래 별도 절
-4. **AI 답변 피드백 API + UI** — 1번이 끝나야 착수 가능
-5. **Phase 4 배포 — EC2 코로케이션** (nginx로 `/api`를 같은 도메인에, Express는 `127.0.0.1:3001` 바인딩). 착수 전 체크: ① AWS Budget Alert 설정 ② 로컬에서 `next build && next start` 프로덕션 빌드 확인. 상시 과금이므로 기능 구현이 끝난 뒤에 켠다 — 조기 배포로 얻을 환경 차이 검증이 코로케이션(동일 오리진)에선 거의 없음
-6. **Notion 연동** — 2차로 미룸 (백엔드+UI 둘 다 필요하고, 질문 생성/피드백 어느 쪽에도 기능적 의존성이 없어 순서상 이유가 없음. 이력서 하나만으로도 vertical slice 검증 가능)
+1. **AI 답변 피드백 API + UI** — 답변 저장이 끝나 착수 가능해졌다
+2. **Phase 4 배포 — EC2 코로케이션** (nginx로 `/api`를 같은 도메인에, Express는 `127.0.0.1:3001` 바인딩). 착수 전 체크: ① AWS Budget Alert 설정 ② 로컬에서 `next build && next start` 프로덕션 빌드 확인. 상시 과금이므로 기능 구현이 끝난 뒤에 켠다 — 조기 배포로 얻을 환경 차이 검증이 코로케이션(동일 오리진)에선 거의 없음
+3. **Notion 연동** — 2차로 미룸 (백엔드+UI 둘 다 필요하고, 질문 생성/피드백 어느 쪽에도 기능적 의존성이 없어 순서상 이유가 없음. 이력서 하나만으로도 vertical slice 검증 가능)
 
 > 완료 항목을 지우면서 번호가 계속 바뀝니다 — 다른 문서에서 "progress.md N번"으로 참조하지 마세요.
 
@@ -34,7 +31,7 @@ Phase 0(모노레포 스캐폴딩)·Phase 1(Supabase 프로젝트/스키마/CLI 
 
 ## 클라이언트 데이터 계층 전환 후 남은 일
 
-전환 자체는 완료됐다(web 109/109·api 85/85 Green, typecheck 통과). 산출물: `.claude/artifacts/{spec,test,developer}/클라이언트-데이터-계층-전환_*.md`.
+전환 자체는 완료됐다. 산출물: `.claude/artifacts/{spec,test,developer}/클라이언트-데이터-계층-전환_*.md`.
 
 **로컬 검증에서 확인된 것** (2026-08-12): 게이트 세션 생성(Server Action → `Set-Cookie` 파싱 → 브라우저 전달)과 이력서 업로드가 실제로 동작함 — 전환에서 가장 위험했던 쿠키 전달 경로가 검증됨.
 
@@ -51,29 +48,15 @@ Phase 0(모노레포 스캐폴딩)·Phase 1(Supabase 프로젝트/스키마/CLI 
 1. `apps/api/.env`에 **AWS 자격증명이 필요하다** — `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`. 없으면 질문 생성이 500(`CredentialsProviderError`)이고, 키만 넣고 IAM 정책(`bedrock:InvokeModel`, `Resource: "*"`)을 안 붙이면 403 `AccessDeniedException`이 난다. 원본 AWS 에러는 `GenerationFailedError`가 감싸서 HTTP 응답에 안 보이므로 `InvokeModelCommand`를 직접 호출해 확인할 것. ⚠️ `apps/api/.env.example`에 이 두 키가 없어서 예제만 보고 세팅하면 다시 빠진다 — 프로덕션은 IAM Role을 쓰므로(PRD 3.1) "로컬 개발 전용" 주석과 함께 추가하는 게 맞다(미반영).
 2. `apps/web/.env.local`이 필요하다(`API_BASE_URL`). 없으면 모든 요청이 `undefined/api/...`로 나가 "일시적인 오류가 발생했습니다"만 뜬다. `cp apps/web/.env.example apps/web/.env.local` 후 dev 서버 재시작.
 
-## 게이트 401 안내 누락 버그 (수정 필요)
+## 시드 질문 점검 결과 (2026-08-25)
 
-**증상**: `apps/api`가 401을 반환하면 `apiClient`가 `/gate?reason=expired&next=...`로 리다이렉트하는데, `gate/page.tsx`가 쿠키 **형식만** 검사해(`isValidVisitorEmailCookieValue`) 형식이 유효하면 `reason=expired`를 무시하고 즉시 `next`로 되돌려보낸다. 결과적으로 사용자는 **아무 안내 없이 원래 화면으로 튕기고**, 게이트 폼에 도달할 수 없어 스스로 빠져나올 방법이 없다(쿠키를 직접 지워야만 탈출 가능).
+시드 40개를 웹 조사와 대조해 다듬었다. **저장소에는 시드 데이터가 없고 DB에만 있어(초기 마이그레이션에 insert 없음), 이 수정도 git에 기록이 남지 않는다** — DB를 새로 만들면 함께 사라진다는 점 인지할 것.
 
-**근본 원인**: "유효함"의 정의가 두 개다. `proxy.ts`/`gate/page.tsx`는 형식만(의도적 — 매 네비게이션마다 DB 조회를 피하려고, `proxy.ts` 주석 참고), `apps/api`의 `requireAuthenticatedUser`는 DB 조회. **형식은 맞는데 `users` 테이블에 없는 이메일**일 때 둘이 어긋나며 사용자가 갇힌다.
+**한 것**: 프론트엔드와 무관하거나 백엔드 편향인 4개 교체(DB 인덱스 → TypeScript 런타임/타입 불일치, REST API 설계 → 백엔드 API 대응, 모니터링 설계 → 프론트엔드 에러 추적, 부하 테스트 → 체감과 지표 괴리 진단), 분류가 어긋난 1개 이동(알림 피로: 트러블슈팅 → 프론트엔드 설계). 분포는 기술 기본기 8 / 프로젝트 경험 8 / 협업 8 / 트러블슈팅 7 / 프론트엔드 설계 9 (`/today`는 생성 순서로 뽑으므로 연습에 영향 없음).
 
-**수정 방향**: `gate/page.tsx`에서 `reason === "expired"`이면 리다이렉트를 건너뛰고 폼 + 배너를 렌더. 그러면 사용자가 올바른 이메일을 다시 입력해 새 쿠키를 받아 빠져나올 수 있다.
+**프롬프트 규칙 2개 추가**(`questionGeneration.ts`): AI 즉답형 개념 설명 회피(6번), AI 도구 검증 경험 1~2개 포함(7번). 실제 Bedrock 드라이런으로 둘 다 지켜지는 것 확인. 규칙이 조용히 사라지지 않도록 `questions.test.ts`에 단언 추가.
 
-**테스트가 못 잡은 이유**: `page.test.tsx:114`의 배너 테스트가 `cookieStoreMock.get`을 `undefined`로 두고 돌아, 정작 깨지는 조합인 **"형식 유효한 쿠키 있음 + `reason=expired`"** 를 한 번도 실행하지 않는다. 수정 시 이 조합 테스트를 추가할 것.
-
-**배너 문구도 함께 손볼 것**: 현재 "인증이 **만료**되었습니다"인데, `requireAuthenticatedUser`는 "쿠키 없음"과 "등록되지 않은 이메일"을 구분하지 않고 같은 401을 반환하므로 만료가 아닌 경우에도 이 문구가 뜬다. 사실에 맞게 중립적으로.
-
-> CLAUDE.md 기준 "명세가 명확한 작은 버그 수정"이라 3단계 워크플로우 없이 바로 고쳐도 되는 범위.
-
-## `.claude/artifacts/review/` 갱신 필요
-
-review 문서는 감사 리포트가 아니라 **코드 독해 가이드**라 코드가 바뀌면 낡는다. 클라이언트 데이터 계층 전환으로 아래 2개가 어긋났다(backend 계열 3개는 apps/api 무변경이라 영향 없음).
-
-- **`resume-upload/ui.md`** — 5절 "서버와 어떻게 대화하나"가 통째로 뒤집힘(직접 `fetch` → Server Action + Route Handler). 1절 함수 목록·줄 번호도 전부 밀림(`uploadResume`(139) → `submitResumeUpload`(144)). 3절 흐름도의 `제출 클릭 ─uploadResume─▶ POST /api/sources/resume`도 수정 대상
-  - ⚠️ 4절 첫 항목("70–71행 렌더 중 직접 ref 대입")은 **이번 전환과 무관하게 이미 틀려 있었다** — React 19에서 렌더 중 ref 대입이 금지되어 진작 `useEffect`로 바뀌었는데 문서만 남았다
-- **`question-generation/frontend.md`** — 2절의 "`EmptyQuestionState`는 브라우저가 `NEXT_PUBLIC_API_BASE_URL`로 직접 fetch한다" 서술. 이제 상대경로 Route Handler를 호출
-
-**갱신 시 함께 고려할 것**: 본문에 줄 번호와 코드 인용을 박아두는 현재 형식은 코드가 바뀔 때마다 조용히 낡는다(위 ⚠️가 그 실례). 줄 번호 참조를 걷어낼지 검토.
+**남긴 판단**: 시드에 남은 암기형 2개(브라우저 렌더링 과정, 동기/비동기 차이)는 지우지 않았다 — 실제 면접에서 여전히 자주 나와 연습 가치가 있고, 40개 중 2개면 비율도 낮다.
 
 ## 논의 필요 — 다중 사용자 제한을 언제 풀 것인가
 
