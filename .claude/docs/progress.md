@@ -35,11 +35,11 @@ Phase 0(모노레포 스캐폴딩)·Phase 1(Supabase 프로젝트/스키마/CLI 
 
 **로컬 검증에서 확인된 것** (2026-08-12): 게이트 세션 생성(Server Action → `Set-Cookie` 파싱 → 브라우저 전달)과 이력서 업로드가 실제로 동작함 — 전환에서 가장 위험했던 쿠키 전달 경로가 검증됨.
 
-**아직 확인 못 한 것**:
+**로컬 검증 완료 (2026-08-25)** — 전환 관련 미확인 항목이 모두 해소됐다.
 
-- **`bodySizeLimit` 실제 동작** — 5MB 파일 업로드가 프레임워크 레벨에서 거부되지 않는지 (설정값이 `experimental.serverActions.bodySizeLimit`에 정확히 들어간 것은 확인됨)
-- **게이트 통과 시 중복 네비게이션 여부** — Server Action의 쿠키 set이 `/gate` 자동 재렌더링을 유발하고, 이게 `GateForm`의 `router.replace`와 겹치는지 (기능적 문제는 없을 것으로 예상하나 콘솔 경고 확인 필요)
-- **브라우저가 `localhost:3001`을 직접 호출하지 않는지** — DevTools Network에서 전 플로우 중 `:3001` 요청이 0건이어야 함 (이번 전환의 본질)
+- **브라우저가 `apps/api`를 직접 호출하지 않음** — 프로덕션 빌드의 클라이언트 번들 전체에서 `localhost:3001`/`NEXT_PUBLIC_API_BASE_URL`이 0건(대조로 상대경로 `/api/questions/generate`는 정상 포함). 특정 화면만 열어보는 DevTools Network보다 강한 검증이다
+- **`bodySizeLimit` 동작** — 3MB 이력서 업로드 성공. 기본 한도가 1MB라 설정이 없었으면 거부됐을 크기
+- **게이트 통과 시 중복 네비게이션 없음** — dev에서는 `/today?_rsc=` 요청이 2번 나가지만 **프로덕션 빌드(`next start`)에서는 1번**. dev 아티팩트(StrictMode 이중 렌더링)이므로 고칠 것 없음. 앞으로 "요청이 두 번 나간다" 의심이 생기면 **dev가 아니라 프로덕션 빌드로 대조**할 것
 
 **테스트로 방어되지 않는 3개 지점**은 `.claude/artifacts/test/클라이언트-데이터-계층-전환_test.md`의 "v1에서 제거한 테스트 케이스와 그 이유" 절 참고.
 
