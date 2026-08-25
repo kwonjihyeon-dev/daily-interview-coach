@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Question } from "@daily-interview-coach/shared-types";
 import styles from "../paperCard.module.scss";
+import { AnswerForm } from "./AnswerForm";
 import { QuestionCard } from "./QuestionCard";
 
 /**
@@ -60,7 +61,11 @@ export function EmptyQuestionState() {
   }
 
   if (status === "ready" && question) {
-    return <QuestionCard question={question} eyebrow="새로 만든 질문" />;
+    return (
+      <QuestionCard question={question} eyebrow="새로 만든 질문">
+        <AnswerForm questionId={question.id} />
+      </QuestionCard>
+    );
   }
 
   const isGenerating = status === "generating";

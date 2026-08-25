@@ -89,6 +89,24 @@ review 문서는 감사 리포트가 아니라 **코드 독해 가이드**라 �
 
 **지금 결론**: 1차는 1인 전용 유지. 위 항목들이 서로 엮여 있어 "새 id 자동 생성" 같은 국소 변경으로 접근하면 안 되고, 별도 논의로 다룰 것.
 
+## `shared-types`에 런타임 코드를 넣을 때 함께 해야 할 일
+
+`packages/shared-types`는 지금 **빌드 단계가 없고**, `package.json`의 `main`/`types`가 컴파일 산출물이 아니라 TypeScript 소스(`./src/index.ts`)를 직접 가리킨다.
+
+**지금 문제없는 이유**: 이 패키지에 `interface`/`type`만 있고 실행되는 코드가 한 줄도 없다. 소비하는 9곳 전부 `import type`이라 컴파일 후 import 문 자체가 사라지고, 런타임이 이 패키지를 열어보는 일이 발생하지 않는다. 즉 `main`이 실행 불가능한 `.ts`를 가리켜도 그 약속이 이행을 요구받지 않는다.
+
+**깨지는 시점**: 값(실행되는 것 — zod 스키마, 상수, 함수 등)이 하나라도 들어오는 순간. 소비하는 쪽이 `import type`을 못 쓰게 되고, 그 import는 컴파일 후에도 남아 런타임이 `main`을 따라 `.ts`를 열려다 실패한다.
+
+**그때 해야 할 것**
+
+- `main`을 `./dist/index.js`, `types`를 `./dist/index.d.ts`로 변경
+- 빌드 스크립트 추가(현재 `packages/*`에는 빌드 스크립트가 없다 — `apps/web`·`apps/api`만 있음)
+- `turbo.json`의 `build` 태스크가 이미 `dependsOn: ["^build"]`라 순서는 자동으로 잡히지만, 실제로 도는지 확인 필요
+
+**언제 걸리나**: [`deploy-topology-review.md`](./deploy-topology-review.md) 4절에 후순위로 남아 있는 **zod 스키마 도입**(런타임 검증과 타입을 한 정의에서 생성, `apps/api`에 요청 검증이 없는 공백도 함께 메움)이 바로 이 조건에 해당한다. zod를 검토할 때 이 전환을 같이 계획할 것.
+
+> 참고: "빌드가 없으니 패키지가 아니라 `shared/` 폴더로 두는 게 맞지 않나"는 검토했고 **기각**했다. pnpm workspaces에서 패키지를 정의하는 건 빌드 여부가 아니라 `package.json` 유무(의존성 경계)이고, 이 저장소의 `packages/config`도 이미 빌드 없는 패키지다. 무엇보다 일반 폴더로 옮기면 `apps/api`의 `rootDir: "src"` 제약을 벗어난 import가 되어 tsc 빌드가 깨지고, 이를 피하려 `paths` 별칭을 쓰면 런타임 해석기(`tsconfig-paths` 등)를 따로 붙여야 한다 — 지금은 pnpm 심볼릭 링크 하나로 양쪽이 해결된다.
+
 ## 참고
 
 - `frontend-design` Claude Code 플러그인 설치됨 (UI 작업 시 활용)

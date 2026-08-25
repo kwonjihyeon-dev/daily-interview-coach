@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
-import type { Question } from "@daily-interview-coach/shared-types";
+import type { Question, Streak } from "@daily-interview-coach/shared-types";
 import TodayPage from "./page";
 
 /**
@@ -28,6 +28,13 @@ vi.mock("./EmptyQuestionState", () => ({
   EmptyQuestionState: () => <div data-testid="empty-question-state-stub" />,
 }));
 
+// AnswerForm은 useRouter/sessionStorage를 쓰는 무거운 Client Component이고, 자체 동작은
+// AnswerForm.test.tsx가 전담한다 — 이 파일은 "질문이 있으면 자식으로 렌더되는지"만 확인하면
+// 되므로 EmptyQuestionState와 동일하게 스텁으로 대체한다(대상 스펙 9절).
+vi.mock("./AnswerForm", () => ({
+  AnswerForm: () => <div data-testid="answer-form-stub" />,
+}));
+
 function jsonResponse(status: number, body: unknown) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
@@ -45,29 +52,56 @@ function buildQuestion(overrides: Partial<Question> = {}): Question {
   };
 }
 
+function buildStreak(overrides: Partial<Streak> = {}): Streak {
+  return { userId: "user-1", current: 3, longest: 5, lastDate: "2026-08-13", ...overrides };
+}
+
+/** GET /api/questions/today와 GET /api/streaks/me 각각에 대해 별도 응답을 지정하는 헬퍼. */
+function mockParallelApiGet(options: {
+  question: { status: number; body: unknown };
+  streak: { status: number; body: unknown };
+}) {
+  apiGetMock.mockImplementation((path: string) => {
+    if (path === "/api/questions/today") {
+      return Promise.resolve({
+        kind: "ok",
+        response: jsonResponse(options.question.status, options.question.body),
+      });
+    }
+    if (path === "/api/streaks/me") {
+      return Promise.resolve({
+        kind: "ok",
+        response: jsonResponse(options.streak.status, options.streak.body),
+      });
+    }
+    throw new Error(`page.test.tsx의 apiGet mock이 예상하지 못한 경로: ${path}`);
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
 
 describe("TodayPage", () => {
   describe("정상 시나리오", () => {
-    it("미답변 질문이 있으면 GET /api/questions/today를 호출하고 question.text를 렌더링한다", async () => {
+    it("미답변 질문이 있으면 GET /api/questions/today와 GET /api/streaks/me를 병렬로 호출하고 question.text와 AnswerForm을 렌더링한다", async () => {
       // Given
       const question = buildQuestion({ text: "이 프로젝트에서 가장 어려웠던 점은 무엇인가요?" });
-      apiGetMock.mockResolvedValue({ kind: "ok", response: jsonResponse(200, { question }) });
+      mockParallelApiGet({
+        question: { status: 200, body: { question } },
+        streak: { status: 200, body: { streak: buildStreak() } },
+      });
 
       // When
       const jsx = await TodayPage();
       render(jsx as ReactElement);
 
-      // Then
-      expect(apiGetMock).toHaveBeenCalledWith(
-        "/api/questions/today",
-        undefined,
-        "/today",
-      );
-      expect(apiGetMock).toHaveBeenCalledTimes(1);
+      // Then: 두 엔드포인트가 각각 올바른 인자로 호출된다(병렬 호출 — 순서는 무관)
+      expect(apiGetMock).toHaveBeenCalledWith("/api/questions/today", undefined, "/today");
+      expect(apiGetMock).toHaveBeenCalledWith("/api/streaks/me", undefined, "/today");
+      expect(apiGetMock).toHaveBeenCalledTimes(2);
       expect(screen.getByText(question.text)).toBeInTheDocument();
+      expect(screen.getByTestId("answer-form-stub")).toBeInTheDocument();
       expect(screen.queryByTestId("empty-question-state-stub")).not.toBeInTheDocument();
     });
   });
@@ -75,7 +109,10 @@ describe("TodayPage", () => {
   describe("엣지 케이스 (v2 — '질문 소진' 재생성 흐름)", () => {
     it("question이 null이면 EmptyQuestionState를 렌더링하고, GET /api/questions/today는 1회만 호출된다", async () => {
       // Given
-      apiGetMock.mockResolvedValue({ kind: "ok", response: jsonResponse(200, { question: null }) });
+      mockParallelApiGet({
+        question: { status: 200, body: { question: null } },
+        streak: { status: 200, body: { streak: buildStreak() } },
+      });
 
       // When
       const jsx = await TodayPage();
@@ -83,7 +120,28 @@ describe("TodayPage", () => {
 
       // Then
       expect(screen.getByTestId("empty-question-state-stub")).toBeInTheDocument();
-      expect(apiGetMock).toHaveBeenCalledTimes(1);
+      const questionCalls = apiGetMock.mock.calls.filter(([path]) => path === "/api/questions/today");
+      expect(questionCalls).toHaveLength(1);
+    });
+  });
+
+  describe("엣지 케이스 (스트릭 조회 실패는 질문 흐름을 막지 않는다)", () => {
+    it("GET /api/streaks/me가 500을 반환해도 질문/AnswerForm은 정상 렌더되고, 스트릭 영역에만 실패 안내가 표시된다", async () => {
+      // Given
+      const question = buildQuestion();
+      mockParallelApiGet({
+        question: { status: 200, body: { question } },
+        streak: { status: 500, body: { error: "internal_error", message: "..." } },
+      });
+
+      // When
+      const jsx = await TodayPage();
+      render(jsx as ReactElement);
+
+      // Then: 질문/답변 흐름은 정상이고, 페이지 전체가 에러로 처리되지 않는다
+      expect(screen.getByText(question.text)).toBeInTheDocument();
+      expect(screen.getByTestId("answer-form-stub")).toBeInTheDocument();
+      expect(screen.getByText("스트릭 정보를 불러오지 못했습니다")).toBeInTheDocument();
     });
   });
 

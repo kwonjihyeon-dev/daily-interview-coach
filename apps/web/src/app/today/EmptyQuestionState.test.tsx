@@ -22,6 +22,14 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: routerReplaceMock }),
 }));
 
+// 대상 스펙: .claude/artifacts/spec/답변-저장_spec.md (v3) 9절 — "ready" 분기에
+// AnswerForm이 자식으로 추가된다. AnswerForm은 useRouter().refresh/sessionStorage를
+// 쓰는 별도 컴포넌트이고 자체 동작은 AnswerForm.test.tsx가 전담하므로, 이 파일에서는
+// page.test.tsx와 동일하게 스텁으로 대체해 "렌더링되는지"만 확인한다.
+vi.mock("./AnswerForm", () => ({
+  AnswerForm: () => <div data-testid="answer-form-stub" />,
+}));
+
 const fetchMock = vi.hoisted(() => vi.fn());
 
 function jsonResponse(status: number, body: unknown) {
@@ -106,6 +114,8 @@ describe("EmptyQuestionState", () => {
       expect(await screen.findByText("재생성된 질문 텍스트입니다.")).toBeInTheDocument();
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(screen.queryByRole("button", { name: "다시 시도" })).not.toBeInTheDocument();
+      // And: 재생성된 질문에도 AnswerForm이 함께 렌더되어 바로 답변할 수 있다(대상 스펙 9절)
+      expect(screen.getByTestId("answer-form-stub")).toBeInTheDocument();
     });
   });
 

@@ -16,9 +16,14 @@ interface QuestionCardProps {
   question: Question;
   /** 카드 상단 라벨. 기본값은 "오늘의 질문"이고, 재생성 직후처럼 맥락이 다르면 바꿔 넘긴다. */
   eyebrow?: string;
+  /**
+   * 질문 다음에 이어 붙일 콘텐츠(예: 답변 입력 폼). 주어지면 절취선(`.perforation`)으로
+   * 구분해 렌더한다. 주어지지 않으면 기존 마크업과 완전히 동일하다(하위 호환).
+   */
+  children?: React.ReactNode;
 }
 
-export function QuestionCard({ question, eyebrow = "오늘의 질문" }: QuestionCardProps) {
+export function QuestionCard({ question, eyebrow = "오늘의 질문", children }: QuestionCardProps) {
   const isFromResume = question.origin === "ai";
 
   return (
@@ -45,6 +50,13 @@ export function QuestionCard({ question, eyebrow = "오늘의 질문" }: Questio
         >
           {isFromResume ? "내 이력서를 읽고 만든 질문이에요" : "기본 질문 세트에서 골랐어요"}
         </p>
+
+        {children && (
+          <>
+            <div aria-hidden className={styles.perforation} />
+            {children}
+          </>
+        )}
       </article>
     </div>
   );

@@ -4,6 +4,8 @@ import express, { Express } from "express";
 import resumeRouter from "./routes/resume";
 import authRouter from "./routes/auth";
 import questionsRouter from "./routes/questions";
+import answersRouter from "./routes/answers";
+import streaksRouter from "./routes/streaks";
 
 /**
  * 대상 스펙: .claude/artifacts/spec/이메일-방문자-게이트_spec.md (v2)
@@ -55,5 +57,10 @@ app.use("/api/sources/resume", resumeRouter);
 // /api/questions는 이 라우터 내부(questions.ts)에서 requireAuthenticatedUser 미들웨어를
 // 직접 체이닝해 사용한다(resume.ts와 동일 패턴).
 app.use("/api/questions", questionsRouter);
+
+// /api/answers(POST /, PUT /:id)와 /api/streaks(GET /me)도 동일한 패턴으로 각 라우터
+// 내부에서 requireAuthenticatedUser를 직접 체이닝한다(답변-저장_spec.md v3 3·4·5절).
+app.use("/api/answers", answersRouter);
+app.use("/api/streaks", streaksRouter);
 
 export default app;
