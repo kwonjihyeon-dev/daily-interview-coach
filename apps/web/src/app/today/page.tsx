@@ -60,7 +60,13 @@ export default async function TodayPage() {
   return (
     <TodayShell streakBadge={streakBadge}>
       <QuestionCard question={body.question}>
-        <AnswerForm questionId={body.question.id} />
+        {/*
+          key는 장식이 아니다. router.refresh()는 클라이언트 상태를 의도적으로 보존하므로,
+          key 없이 두면 질문이 바뀌어도 같은 위치·같은 타입의 AnswerForm 인스턴스가 재사용되어
+          이전 질문의 답변 텍스트와 status("submitting")가 그대로 남는다 — 다음 질문 화면에서
+          폼이 잠긴 채로 열린다. questionId를 key로 주어 질문마다 강제로 리마운트한다.
+        */}
+        <AnswerForm key={body.question.id} questionId={body.question.id} />
       </QuestionCard>
     </TodayShell>
   );
