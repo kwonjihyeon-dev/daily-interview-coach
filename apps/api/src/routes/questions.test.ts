@@ -237,6 +237,11 @@ describe("POST /api/questions/generate", () => {
       expect(prompt).toContain("어떻게 생각하나요");
       expect(prompt).toContain(`정확히 ${REQUESTED_QUESTION_COUNT}개`);
       expect(prompt).toContain(source.raw_text);
+      // AI 시대 대응 규칙(6·7번) — 시드 질문 점검에서 "AI가 즉답하는 개념 설명형은 변별력이
+      // 없고, AI 도구 검증 경험을 묻는 질문이 하나도 없다"는 공백이 확인되어 추가된 지침이라
+      // 프롬프트에서 조용히 사라지지 않도록 단언으로 고정한다.
+      expect(prompt).toContain("AI가 즉시 정확히 답할 수 있는 단순 개념 설명형");
+      expect(prompt).toContain("AI 도구를 사용한 개발 경험");
 
       // And: 201 응답과 questions 배열(길이 15)
       expect(res.status).toBe(201);

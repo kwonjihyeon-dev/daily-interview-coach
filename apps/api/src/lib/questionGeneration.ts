@@ -78,8 +78,8 @@ export function buildQuestionGenerationPrompt(
 ): string {
   const hasExisting = existingQuestionTexts.length > 0;
   const limitedExisting = existingQuestionTexts.slice(0, EXISTING_QUESTIONS_CONTEXT_LIMIT);
-  const rule6 = hasExisting
-    ? `\n6. 아래 "이미 생성된 질문 목록"에 있는 질문과 내용이 겹치지 않게 생성하세요.`
+  const rule8 = hasExisting
+    ? `\n8. 아래 "이미 생성된 질문 목록"에 있는 질문과 내용이 겹치지 않게 생성하세요.`
     : "";
   const existingContent = hasExisting ? limitedExisting.join("\n") : "(없음)";
 
@@ -98,7 +98,14 @@ export function buildQuestionGenerationPrompt(
 위주로 자유롭게 구성하세요.
 4. 생성하는 질문 중 일부(전부는 아님)는 단순 사실 확인이 아니라 "~에 대해 어떻게 생각하나요"처럼
 지원자의 사고와 트레이드오프 판단을 묻는 질문으로 만드세요.
-5. 정확히 ${REQUESTED_QUESTION_COUNT}개의 질문을 생성하세요.${rule6}
+5. 정확히 ${REQUESTED_QUESTION_COUNT}개의 질문을 생성하세요.
+6. AI가 즉시 정확히 답할 수 있는 단순 개념 설명형 질문은 피하세요. 예를 들어 "클로저란
+무엇인가요", "브라우저 렌더링 과정을 설명하세요" 같은 질문은 답이 정해져 있어 지원자를
+구별하지 못합니다. 대신 그 개념을 실제로 어떻게 판단하고 적용했는지, 무엇을 검증했는지를
+묻는 형태로 바꾸세요.
+7. 생성하는 질문 중 1~2개는 AI 도구를 사용한 개발 경험을 다루세요. AI가 만든 코드나 설계를
+어떻게 검증하고 리뷰했는지, 어디까지 신뢰하고 어디서 직접 판단했는지처럼 "판단과 검증"을
+묻는 형태로 만드세요.${rule8}
 
 [출력 형식]
 다른 설명 없이 아래 JSON 배열 형식으로만 응답하세요. 각 항목은 category(질문의 짧은
