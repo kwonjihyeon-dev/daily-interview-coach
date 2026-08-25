@@ -16,7 +16,7 @@ function getClient(): BedrockRuntimeClient {
   return cachedClient;
 }
 
-export async function generateInterviewQuestions(prompt: string): Promise<string> {
+export async function invokeBedrockModel(prompt: string): Promise<string> {
   const client = getClient();
 
   const command = new InvokeModelCommand({

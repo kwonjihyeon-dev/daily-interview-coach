@@ -63,7 +63,7 @@ vi.mock("./lib/supabaseClient", () => {
   return { supabase: { from: () => chainable() } };
 });
 vi.mock("./lib/bedrockClient", () => ({
-  generateInterviewQuestions: vi.fn().mockResolvedValue("[]"),
+  invokeBedrockModel: vi.fn().mockResolvedValue("[]"),
 }));
 
 import app from "./app";

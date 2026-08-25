@@ -24,6 +24,17 @@ import answersRouter from "./answers";
  * `PUT /api/answers/:id`가 `../lib/streaks`의 어떤 함수도 호출하지 않는지는(4절 6단계, 스펙의
  * 명시적 결정) 이 파일에서 반드시 단언한다 — 빠뜨리면 과거 답변 수정 시 스트릭이 잘못
  * 앞당겨지는 회귀를 잡지 못한다.
+ *
+ * ## `POST /:id/feedback` (답변-피드백_spec.md v2 4절) 추가에 대한 메모
+ *
+ * `questions.test.ts`와 동일한 이유로 `../lib/bedrockClient`(`invokeBedrockModel`)만
+ * 모킹하고 `../lib/answerFeedback`(프롬프트 구성/trim/에러 매핑)는 모킹하지 않는다 —
+ * "Bedrock에 전달된 prompt에 핵심 문구가 포함되는지"가 이 라우트의 정상 시나리오
+ * Acceptance Criteria이기 때문이다. `answer_feedback` 테이블은 아래 supabase mock에
+ * 별도 빌더로 추가한다(`answers`/`questions`와 동일한 제네릭 체이너블 패턴).
+ *
+ * **멱등 재사용(Bedrock 재호출 방지)과 `23505` 레이스 처리**는 이 라우트가 돈이 나가는
+ * 경로라 반드시 직접 단언한다(`invokeBedrockModel` 호출 횟수 명시적 검증) — 스코프 지시.
  */
 
 type MockedUser = { id: string; email: string };
@@ -65,6 +76,14 @@ const streaksLibMock = vi.hoisted(() => ({
 vi.mock("../lib/streaks", () => streaksLibMock);
 
 // ---------------------------------------------------------------------------
+// Bedrock 호출 래퍼 모킹 (POST /:id/feedback 전용 — 유일한 AI 호출 경계)
+// ---------------------------------------------------------------------------
+const bedrockMock = vi.hoisted(() => ({
+  invokeBedrockModel: vi.fn(),
+}));
+vi.mock("../lib/bedrockClient", () => bedrockMock);
+
+// ---------------------------------------------------------------------------
 // Supabase 클라이언트 모킹 (questions/answers 테이블, questions.test.ts와 동일한
 // 제네릭 체이너블 Proxy 패턴)
 // ---------------------------------------------------------------------------
@@ -75,6 +94,9 @@ const supabaseMock = vi.hoisted(() => {
   const answersInsertResolve = vi.fn();
   const answersUpdate = vi.fn();
   const answersUpdateResolve = vi.fn();
+  const answerFeedbackSelectResolve = vi.fn();
+  const answerFeedbackInsert = vi.fn();
+  const answerFeedbackInsertResolve = vi.fn();
 
   type RawResult = { data: unknown; error: unknown };
 
@@ -123,9 +145,25 @@ const supabaseMock = vi.hoisted(() => {
     });
   }
 
+  function answerFeedbackBuilder(): unknown {
+    const base = chainable(() => answerFeedbackSelectResolve());
+    return new Proxy(base as object, {
+      get(target, prop, receiver) {
+        if (prop === "insert") {
+          return (row: unknown) => {
+            answerFeedbackInsert(row);
+            return chainable(() => answerFeedbackInsertResolve(row));
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+  }
+
   const from = vi.fn((table: string) => {
     if (table === "questions") return chainable(() => questionsResolve());
     if (table === "answers") return answersBuilder();
+    if (table === "answer_feedback") return answerFeedbackBuilder();
     throw new Error(`answers.test.ts의 supabase mock이 예상하지 못한 테이블: ${table}`);
   });
 
@@ -137,6 +175,9 @@ const supabaseMock = vi.hoisted(() => {
     answersInsertResolve,
     answersUpdate,
     answersUpdateResolve,
+    answerFeedbackSelectResolve,
+    answerFeedbackInsert,
+    answerFeedbackInsertResolve,
   };
 });
 vi.mock("../lib/supabaseClient", () => ({ supabase: { from: supabaseMock.from } }));
@@ -537,6 +578,205 @@ describe("PUT /api/answers/:id", () => {
 
       const res = await request(app).put("/api/answers/a1").send({ body: "내용" });
 
+      expect(res.status).toBe(500);
+      expect(res.body.error).toBe("internal_error");
+
+      consoleErrorSpy.mockRestore();
+    });
+  });
+});
+
+describe("POST /api/answers/:id/feedback", () => {
+  const ANSWER_ID = "a1";
+  const QUESTION_TEXT = "본인의 강점은 무엇인가요?";
+  const ANSWER_BODY = "제 강점은 꾸준함입니다";
+
+  function answerRow(overrides: Partial<Record<string, unknown>> = {}) {
+    return {
+      id: ANSWER_ID,
+      question_id: "q1",
+      user_id: TEST_USER.id,
+      body: ANSWER_BODY,
+      created_at: NOW_UTC,
+      ...overrides,
+    };
+  }
+
+  function feedbackRow(overrides: Partial<Record<string, unknown>> = {}) {
+    return {
+      id: "f1",
+      answer_id: ANSWER_ID,
+      feedback_text: "## 강점\n...",
+      created_at: NOW_UTC,
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    // 기본값: a1은 TEST_USER 소유의 존재하는 답변이고, 대상 질문 q1의 text가 조회된다
+    // (createAnswer의 fetchOwnedQuestion과 달리 여기서는 text 컬럼만 필요하다).
+    supabaseMock.answersSelectResolve.mockResolvedValue({ data: answerRow(), error: null });
+    supabaseMock.questionsResolve.mockResolvedValue({
+      data: { text: QUESTION_TEXT },
+      error: null,
+    });
+    // 기본값: 기존 피드백 없음(멱등성 체크 통과)
+    supabaseMock.answerFeedbackSelectResolve.mockResolvedValue({ data: null, error: null });
+    // 기본값: insert는 보낸 row에 created_at을 붙여 그대로 돌려준다(성공 echo)
+    supabaseMock.answerFeedbackInsertResolve.mockImplementation((row: unknown) => ({
+      data: { ...(row as Record<string, unknown>), created_at: NOW_UTC },
+      error: null,
+    }));
+    // 기본값: Bedrock은 앞뒤 공백이 섞인 유효한 텍스트를 반환한다(trim 검증 겸용)
+    bedrockMock.invokeBedrockModel.mockResolvedValue("  ## 강점\n잘하셨습니다.  ");
+  });
+
+  describe("정상 시나리오", () => {
+    it("기존 피드백이 없으면 Bedrock 호출 prompt에 핵심 문구가 모두 포함되고, 201과 함께 생성된 피드백을 반환하며 answer_feedback에 새 행이 생긴다", async () => {
+      // Given
+      const app = buildApp();
+
+      // When
+      const res = await request(app).post(`/api/answers/${ANSWER_ID}/feedback`);
+
+      // Then: Bedrock에 전달된 prompt에 핵심 문구가 모두 포함된다
+      expect(bedrockMock.invokeBedrockModel).toHaveBeenCalledTimes(1);
+      const prompt = bedrockMock.invokeBedrockModel.mock.calls[0][0] as string;
+      expect(prompt).toContain("15년차 이상");
+      expect(prompt).toContain("## 강점");
+      expect(prompt).toContain("## 개선점");
+      expect(prompt).toContain("## 예상 후속 질문");
+      expect(prompt).toContain(ANSWER_BODY);
+      expect(prompt).toContain(QUESTION_TEXT);
+
+      // And: 201과 함께 trim된 피드백이 반환된다
+      expect(res.status).toBe(201);
+      expect(res.body.feedback).toMatchObject({
+        answerId: ANSWER_ID,
+        feedbackText: "## 강점\n잘하셨습니다.",
+        createdAt: toKst(NOW_UTC),
+      });
+      expect(res.body.feedback.id).toMatch(new RegExp(`^${UUID_PATTERN}$`));
+
+      // And: answer_feedback에 실제로 insert된다
+      expect(supabaseMock.answerFeedbackInsert).toHaveBeenCalledTimes(1);
+      const insertedRow = supabaseMock.answerFeedbackInsert.mock.calls[0][0] as Record<
+        string,
+        unknown
+      >;
+      expect(insertedRow).toMatchObject({
+        answer_id: ANSWER_ID,
+        feedback_text: "## 강점\n잘하셨습니다.",
+      });
+    });
+  });
+
+  describe("엣지 케이스", () => {
+    it("이미 피드백이 존재하면 Bedrock을 다시 호출하지 않고 200으로 기존 피드백을 그대로 반환하며 새 행이 추가되지 않는다(멱등 재사용 — 과금 방지)", async () => {
+      // Given
+      const app = buildApp();
+      supabaseMock.answerFeedbackSelectResolve.mockResolvedValue({
+        data: feedbackRow({ feedback_text: "이전 피드백" }),
+        error: null,
+      });
+
+      // When
+      const res = await request(app).post(`/api/answers/${ANSWER_ID}/feedback`);
+
+      // Then
+      expect(res.status).toBe(200);
+      expect(res.body.feedback).toMatchObject({
+        answerId: ANSWER_ID,
+        feedbackText: "이전 피드백",
+      });
+      expect(bedrockMock.invokeBedrockModel).not.toHaveBeenCalled();
+      expect(supabaseMock.answerFeedbackInsert).not.toHaveBeenCalled();
+    });
+
+    it("사전 조회는 통과했지만 insert 시점에 unique_violation(23505)이 발생하면 재조회한 기존 행을 200으로 반환한다(레이스)", async () => {
+      // Given
+      const app = buildApp();
+      supabaseMock.answerFeedbackInsertResolve.mockResolvedValue({
+        data: null,
+        error: { code: "23505", message: "duplicate key value violates unique constraint" },
+      });
+      supabaseMock.answerFeedbackSelectResolve
+        .mockResolvedValueOnce({ data: null, error: null }) // 3단계 사전 조회: 아직 없음
+        .mockResolvedValueOnce({
+          data: feedbackRow({ feedback_text: "레이스로 먼저 저장된 피드백" }),
+          error: null,
+        }); // 23505 이후 재조회
+
+      // When
+      const res = await request(app).post(`/api/answers/${ANSWER_ID}/feedback`);
+
+      // Then
+      expect(res.status).toBe(200);
+      expect(res.body.feedback).toMatchObject({
+        answerId: ANSWER_ID,
+        feedbackText: "레이스로 먼저 저장된 피드백",
+      });
+    });
+  });
+
+  describe("에러 케이스", () => {
+    it("req.user가 없으면 401 unauthorized를 반환한다", async () => {
+      // Given
+      const app = buildApp();
+      authMock.requireAuthenticatedUser.mockImplementation((_req: Request, res: Response) => {
+        res.status(401).json({ error: "unauthorized", message: "인증되지 않은 요청입니다." });
+      });
+
+      // When
+      const res = await request(app).post(`/api/answers/${ANSWER_ID}/feedback`);
+
+      // Then
+      expect(res.status).toBe(401);
+      expect(res.body.error).toBe("unauthorized");
+      expect(bedrockMock.invokeBedrockModel).not.toHaveBeenCalled();
+    });
+
+    it("id가 존재하지 않거나 다른 사용자(u2) 소유면 404 answer_not_found를 반환한다", async () => {
+      // Given
+      const app = buildApp();
+      supabaseMock.answersSelectResolve.mockResolvedValue({ data: null, error: null });
+
+      // When
+      const res = await request(app).post(`/api/answers/${ANSWER_ID}/feedback`);
+
+      // Then
+      expect(res.status).toBe(404);
+      expect(res.body.error).toBe("answer_not_found");
+      expect(bedrockMock.invokeBedrockModel).not.toHaveBeenCalled();
+    });
+
+    it("사전 검증을 통과했지만 Bedrock 호출이 예외를 던지면 500 feedback_generation_failed를 반환하고 answer_feedback에 어떤 행도 추가되지 않는다", async () => {
+      // Given
+      const app = buildApp();
+      bedrockMock.invokeBedrockModel.mockRejectedValue(new Error("timeout"));
+
+      // When
+      const res = await request(app).post(`/api/answers/${ANSWER_ID}/feedback`);
+
+      // Then
+      expect(res.status).toBe(500);
+      expect(res.body.error).toBe("feedback_generation_failed");
+      expect(supabaseMock.answerFeedbackInsert).not.toHaveBeenCalled();
+    });
+
+    it("answer_feedback insert가 unique_violation이 아닌 다른 DB 에러로 실패하면 500 internal_error를 반환한다", async () => {
+      // Given
+      const app = buildApp();
+      supabaseMock.answerFeedbackInsertResolve.mockResolvedValue({
+        data: null,
+        error: { code: "57P03", message: "connection refused" },
+      });
+      const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+      // When
+      const res = await request(app).post(`/api/answers/${ANSWER_ID}/feedback`);
+
+      // Then
       expect(res.status).toBe(500);
       expect(res.body.error).toBe("internal_error");
 

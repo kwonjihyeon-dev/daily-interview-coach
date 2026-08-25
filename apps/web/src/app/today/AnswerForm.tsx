@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { Answer } from "@daily-interview-coach/shared-types";
 import styles from "../paperCard.module.scss";
 import { replaceAnswer, submitAnswer } from "./answerActions";
+import { FeedbackFlow } from "./FeedbackFlow";
 
 /**
  * 대상 스펙: .claude/artifacts/spec/답변-저장_spec.md (v3) 8절(`AnswerForm.tsx`) +
@@ -17,9 +18,18 @@ import { replaceAnswer, submitAnswer } from "./answerActions";
  * draft(sessionStorage)는 (a) "기존 답변 유지" 선택 시, (b) `replaceAnswer` 성공 시에만
  * 삭제한다 — `comparing` 진입 자체나 `unauthenticated` 응답만으로는 지우지 않는다(8.1절,
  * 사용자 데이터 손실 방지).
+ *
+ * 대상 스펙(추가): .claude/artifacts/spec/답변-피드백_spec.md (v2) 6절(`AnswerForm.tsx` 변경) +
+ * 6.1절(409 흐름과 피드백 의도 승계) + Acceptance Criteria E.
+ *
+ * 상태 기계 자체는 늘리지 않는다(명시적 결정) — `pendingAction`(어느 버튼이 클릭됐는지)과
+ * `feedbackAnswer`(피드백으로 이어갈 확정 답변)만 추가한다. `today/page.tsx`가
+ * `<AnswerForm key={question.id}>`로 질문마다 강제 리마운트하므로 `feedbackAnswer`가 다음
+ * 질문으로 새어드는 위험은 이미 차단돼 있다(별도 조치 불필요).
  */
 
 type SubmitStatus = "idle" | "submitting" | "comparing" | "finalizing" | "error";
+type PendingAction = "save" | "feedback";
 
 interface AnswerFormProps {
   questionId: string;
@@ -60,13 +70,16 @@ export function AnswerForm({ questionId }: AnswerFormProps) {
   const [newBody, setNewBody] = useState("");
   const [existingAnswer, setExistingAnswer] = useState<Answer | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const [feedbackAnswer, setFeedbackAnswer] = useState<Answer | null>(null);
 
   function updateBody(value: string): void {
     setBody(value);
     writeDraft(questionId, value);
   }
 
-  async function submit(): Promise<void> {
+  async function submit(action: PendingAction): Promise<void> {
+    setPendingAction(action);
     setStatus("submitting");
     setErrorMessage(null);
 
@@ -80,7 +93,7 @@ export function AnswerForm({ questionId }: AnswerFormProps) {
       setExistingAnswer(result.existingAnswer);
       setNewBody(body);
       setStatus("comparing");
-      return;
+      return; // pendingAction은 그대로 유지된다 — 비교 화면 선택 이후 아래 로직이 참조한다.
     }
     if (result.kind === "failed") {
       setErrorMessage(result.message);
@@ -89,12 +102,20 @@ export function AnswerForm({ questionId }: AnswerFormProps) {
     }
 
     clearDraft(questionId);
+    if (action === "feedback") {
+      setFeedbackAnswer(result.answer); // FeedbackFlow가 이어받는다.
+      return; // router.refresh()는 아직 호출하지 않는다 — 이것이 이 설계의 핵심.
+    }
     router.refresh();
   }
 
   async function keepExisting(): Promise<void> {
     setStatus("finalizing");
     clearDraft(questionId);
+    if (pendingAction === "feedback" && existingAnswer) {
+      setFeedbackAnswer(existingAnswer);
+      return;
+    }
     router.refresh();
   }
 
@@ -116,7 +137,15 @@ export function AnswerForm({ questionId }: AnswerFormProps) {
     }
 
     clearDraft(questionId);
+    if (pendingAction === "feedback") {
+      setFeedbackAnswer(result.answer);
+      return;
+    }
     router.refresh();
+  }
+
+  if (feedbackAnswer) {
+    return <FeedbackFlow answer={feedbackAnswer} onDone={() => router.refresh()} />;
   }
 
   if (status === "comparing" || status === "finalizing") {
@@ -196,14 +225,24 @@ export function AnswerForm({ questionId }: AnswerFormProps) {
         </p>
       )}
 
-      <button
-        type="button"
-        onClick={() => void submit()}
-        disabled={isSubmitDisabled}
-        className="w-full rounded-sm bg-indigo px-4 py-2.5 text-sm font-medium text-paper transition-colors hover:enabled:bg-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo disabled:cursor-not-allowed disabled:bg-ink/20 disabled:text-mute"
-      >
-        {isSubmitting ? "저장 중..." : "답변 저장하기"}
-      </button>
+      <div className="flex flex-col gap-2">
+        <button
+          type="button"
+          onClick={() => void submit("save")}
+          disabled={isSubmitDisabled}
+          className="w-full rounded-sm bg-indigo px-4 py-2.5 text-sm font-medium text-paper transition-colors hover:enabled:bg-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo disabled:cursor-not-allowed disabled:bg-ink/20 disabled:text-mute"
+        >
+          {isSubmitting && pendingAction === "save" ? "저장 중..." : "답변 저장하기"}
+        </button>
+        <button
+          type="button"
+          onClick={() => void submit("feedback")}
+          disabled={isSubmitDisabled}
+          className="w-full rounded-sm border border-ink/15 px-4 py-2.5 text-sm font-medium text-mute transition-colors hover:enabled:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo disabled:cursor-not-allowed disabled:text-ink/30"
+        >
+          {isSubmitting && pendingAction === "feedback" ? "저장 중..." : "저장하고 피드백 받기"}
+        </button>
+      </div>
     </div>
   );
 }

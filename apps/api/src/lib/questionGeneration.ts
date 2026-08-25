@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import type { Question } from "@daily-interview-coach/shared-types";
 import { supabase } from "./supabaseClient";
-import { generateInterviewQuestions } from "./bedrockClient";
+import { invokeBedrockModel } from "./bedrockClient";
 
 /**
  * 대상 스펙: .claude/artifacts/spec/질문-생성_spec.md (v2)
@@ -216,7 +216,7 @@ export async function generateAndSaveQuestionBatch(
 
   let rawResponse: string;
   try {
-    rawResponse = await generateInterviewQuestions(prompt);
+    rawResponse = await invokeBedrockModel(prompt);
   } catch {
     throw new GenerationFailedError("Bedrock 호출 실패");
   }

@@ -1,9 +1,10 @@
 import { randomUUID } from "crypto";
 import { Router, type Request, type Response } from "express";
-import type { Answer } from "@daily-interview-coach/shared-types";
+import type { Answer, AnswerFeedback } from "@daily-interview-coach/shared-types";
 import { supabase } from "../lib/supabaseClient";
 import { requireAuthenticatedUser } from "../middleware/requireAuthenticatedUser";
 import { computeNextStreak, fetchStreak, toKstDateString, upsertStreak } from "../lib/streaks";
+import { FeedbackGenerationFailedError, generateAnswerFeedback } from "../lib/answerFeedback";
 
 /**
  * 대상 스펙: .claude/artifacts/spec/답변-저장_spec.md (v3) 3절(`POST /api/answers`) +
@@ -54,6 +55,22 @@ function mapAnswer(row: AnswerRow): Answer {
     questionId: row.question_id,
     userId: row.user_id,
     body: row.body,
+    createdAt: toKstIso(row.created_at),
+  };
+}
+
+interface AnswerFeedbackRow {
+  id: string;
+  answer_id: string;
+  feedback_text: string;
+  created_at: string;
+}
+
+function mapAnswerFeedback(row: AnswerFeedbackRow): AnswerFeedback {
+  return {
+    id: row.id,
+    answerId: row.answer_id,
+    feedbackText: row.feedback_text,
     createdAt: toKstIso(row.created_at),
   };
 }
@@ -262,7 +279,129 @@ async function replaceAnswer(req: Request, res: Response): Promise<void> {
   }
 }
 
+/** `answer_feedback`에서 answer_id로 기존 행을 조회한다(멱등성 체크, 23505 레이스 재조회 공용). */
+async function fetchExistingFeedback(
+  answerId: string,
+): Promise<{ data: AnswerFeedbackRow | null; error: unknown }> {
+  const { data, error } = await supabase
+    .from("answer_feedback")
+    .select()
+    .eq("answer_id", answerId)
+    .maybeSingle();
+
+  return { data: (data as AnswerFeedbackRow | null) ?? null, error };
+}
+
+async function createAnswerFeedback(req: Request, res: Response): Promise<void> {
+  try {
+    const user = req.user;
+    if (!user) {
+      sendError(res, 401, "unauthorized", "인증되지 않은 요청입니다.");
+      return;
+    }
+
+    const answerId = req.params.id;
+
+    const { data: answerRow, error: answerError } = await supabase
+      .from("answers")
+      .select()
+      .eq("id", answerId)
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (answerError) {
+      console.error("[answers] feedback용 answer 조회 실패:", answerError);
+      sendError(res, 500, "internal_error", "요청을 처리하지 못했습니다. 잠시 후 다시 시도해주세요.");
+      return;
+    }
+    if (!answerRow) {
+      sendError(res, 404, "answer_not_found", "답변을 찾을 수 없습니다.");
+      return;
+    }
+    const answer = answerRow as AnswerRow;
+
+    // 멱등성 체크: 이미 피드백이 있으면 Bedrock을 다시 호출하지 않고 200으로 재사용한다.
+    const { data: existingFeedback, error: existingFeedbackError } =
+      await fetchExistingFeedback(answerId);
+
+    if (existingFeedbackError) {
+      console.error("[answers] 기존 피드백 조회 실패:", existingFeedbackError);
+      sendError(res, 500, "internal_error", "요청을 처리하지 못했습니다. 잠시 후 다시 시도해주세요.");
+      return;
+    }
+    if (existingFeedback) {
+      res.status(200).json({ feedback: mapAnswerFeedback(existingFeedback) });
+      return;
+    }
+
+    const { data: questionRow, error: questionError } = await supabase
+      .from("questions")
+      .select("text")
+      .eq("id", answer.question_id)
+      .maybeSingle();
+
+    if (questionError || !questionRow) {
+      console.error("[answers] feedback용 question 조회 실패:", questionError);
+      sendError(res, 500, "internal_error", "요청을 처리하지 못했습니다. 잠시 후 다시 시도해주세요.");
+      return;
+    }
+    const questionText = (questionRow as { text: string }).text;
+
+    let feedbackText: string;
+    try {
+      feedbackText = await generateAnswerFeedback(questionText, answer.body);
+    } catch (err) {
+      if (err instanceof FeedbackGenerationFailedError) {
+        sendError(
+          res,
+          500,
+          "feedback_generation_failed",
+          "피드백 생성에 실패했습니다. 잠시 후 다시 시도해주세요.",
+        );
+        return;
+      }
+      throw err;
+    }
+
+    const { data: insertedRow, error: insertError } = await supabase
+      .from("answer_feedback")
+      .insert({ id: randomUUID(), answer_id: answerId, feedback_text: feedbackText })
+      .select()
+      .single();
+
+    if (insertError) {
+      if ((insertError as { code?: string }).code === "23505") {
+        const { data: raceRow, error: raceError } = await fetchExistingFeedback(answerId);
+
+        if (raceError || !raceRow) {
+          console.error("[answers] 피드백 레이스 재조회 실패:", raceError);
+          sendError(
+            res,
+            500,
+            "internal_error",
+            "요청을 처리하지 못했습니다. 잠시 후 다시 시도해주세요.",
+          );
+          return;
+        }
+
+        res.status(200).json({ feedback: mapAnswerFeedback(raceRow) });
+        return;
+      }
+
+      console.error("[answers] answer_feedback insert 실패:", insertError);
+      sendError(res, 500, "internal_error", "요청을 처리하지 못했습니다. 잠시 후 다시 시도해주세요.");
+      return;
+    }
+
+    res.status(201).json({ feedback: mapAnswerFeedback(insertedRow as AnswerFeedbackRow) });
+  } catch (err) {
+    console.error("[answers] POST /:id/feedback 처리 중 예상치 못한 오류:", err);
+    sendError(res, 500, "internal_error", "요청을 처리하지 못했습니다. 잠시 후 다시 시도해주세요.");
+  }
+}
+
 router.post("/", requireAuthenticatedUser, createAnswer);
 router.put("/:id", requireAuthenticatedUser, replaceAnswer);
+router.post("/:id/feedback", requireAuthenticatedUser, createAnswerFeedback);
 
 export default router;

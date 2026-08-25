@@ -44,6 +44,30 @@ vi.mock("./answerActions", () => ({
   replaceAnswer: replaceAnswerMock,
 }));
 
+/**
+ * 대상 스펙: .claude/artifacts/spec/답변-피드백_spec.md (v2) 6절(`AnswerForm.tsx` 변경) +
+ * Acceptance Criteria E.
+ *
+ * `FeedbackFlow.tsx`는 자체 fetch/로딩/재시도 로직을 갖는 독립 컴포넌트이고 그 동작은
+ * `FeedbackFlow.test.tsx`가 전담하므로(`EmptyQuestionState.test.tsx`가 `AnswerForm`을
+ * 스텁으로 대체하는 것과 동일한 이유), 여기서는 모듈째로 모킹해 "AnswerForm이 어떤 answer로
+ * FeedbackFlow를 렌더링하는지"와 "onDone이 router.refresh()로 연결되는지"만 검증한다.
+ */
+const feedbackFlowPropsSpy = vi.hoisted(() => vi.fn());
+vi.mock("./FeedbackFlow", () => ({
+  FeedbackFlow: (props: { answer: Answer; onDone: () => void }) => {
+    feedbackFlowPropsSpy(props);
+    return (
+      <div>
+        <p>FeedbackFlow 진입: {props.answer.id}</p>
+        <button type="button" onClick={props.onDone}>
+          FeedbackFlow 완료(테스트용)
+        </button>
+      </div>
+    );
+  },
+}));
+
 function buildExistingAnswer(overrides: Partial<Answer> = {}): Answer {
   return {
     id: "a1",
@@ -77,6 +101,14 @@ function replaceButton() {
 
 function keepButton() {
   return screen.getByRole("button", { name: "기존 답변 유지" });
+}
+
+function feedbackButton() {
+  return screen.getByRole("button", { name: "저장하고 피드백 받기" });
+}
+
+function feedbackFlowDoneButton() {
+  return screen.getByRole("button", { name: "FeedbackFlow 완료(테스트용)" });
 }
 
 /** 명시적으로 resolve를 제어할 수 있는 pending Promise. */
@@ -401,6 +433,197 @@ describe("AnswerForm", () => {
 
       // Then
       expect(submitAnswerMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("피드백 의도 — '저장하고 피드백 받기'", () => {
+    it("클릭하면 submitAnswer가 호출되고, '답변 저장하기' 버튼도 함께 비활성화되며 클릭한 버튼만 '저장 중...'으로 바뀐다", async () => {
+      // Given
+      const user = userEvent.setup();
+      const { promise } = deferred<{ kind: "success"; answer: Answer; streak: unknown; streakUpdateFailed: boolean }>();
+      submitAnswerMock.mockReturnValue(promise);
+      render(<AnswerForm questionId={QUESTION_ID} />);
+      await user.type(answerTextbox(), "제 강점은...");
+
+      // When
+      await user.click(feedbackButton());
+
+      // Then
+      expect(submitAnswerMock).toHaveBeenCalledWith(QUESTION_ID, "제 강점은...");
+      expect(savingButton()).toBeDisabled();
+      expect(saveButton()).toBeDisabled();
+    });
+
+    it("submitAnswer가 성공(409 없이)하면 router.refresh()는 아직 호출되지 않고 FeedbackFlow(answer=result.answer)가 렌더링되며 draft가 삭제된다", async () => {
+      // Given
+      const user = userEvent.setup();
+      const answer = buildExistingAnswer({ id: "a2", body: "제 강점은..." });
+      submitAnswerMock.mockResolvedValue({
+        kind: "success",
+        answer,
+        streak: { userId: "u1", current: 1, longest: 1, lastDate: "2026-08-25" },
+        streakUpdateFailed: false,
+      });
+      render(<AnswerForm questionId={QUESTION_ID} />);
+      await user.type(answerTextbox(), "제 강점은...");
+
+      // When
+      await user.click(feedbackButton());
+
+      // Then
+      expect(await screen.findByText(`FeedbackFlow 진입: ${answer.id}`)).toBeInTheDocument();
+      expect(routerRefreshMock).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(removeItemSpy).toHaveBeenCalledWith(DRAFT_KEY));
+    });
+
+    it("'답변 저장하기'(기존 경로)로 성공하면 피드백 의도가 없으므로 즉시 router.refresh()가 호출되고 FeedbackFlow는 렌더되지 않는다(회귀 방지)", async () => {
+      // Given
+      const user = userEvent.setup();
+      submitAnswerMock.mockResolvedValue({
+        kind: "success",
+        answer: buildExistingAnswer(),
+        streak: { userId: "u1", current: 1, longest: 1, lastDate: "2026-08-25" },
+        streakUpdateFailed: false,
+      });
+      render(<AnswerForm questionId={QUESTION_ID} />);
+      await user.type(answerTextbox(), "내용");
+
+      // When
+      await user.click(saveButton());
+
+      // Then
+      await vi.waitFor(() => expect(routerRefreshMock).toHaveBeenCalledTimes(1));
+      expect(feedbackFlowPropsSpy).not.toHaveBeenCalled();
+    });
+
+    it("클릭 후 already_answered를 받으면 comparing 화면으로 전환되고, 사용자가 아직 선택하지 않았으므로 FeedbackFlow는 렌더되지 않는다", async () => {
+      // Given
+      const user = userEvent.setup();
+      const existingAnswer = buildExistingAnswer();
+      submitAnswerMock.mockResolvedValue({ kind: "already_answered", existingAnswer });
+      render(<AnswerForm questionId={QUESTION_ID} />);
+      await user.type(answerTextbox(), "새로 쓴 답변");
+
+      // When
+      await user.click(feedbackButton());
+
+      // Then
+      expect(await screen.findByText(existingAnswer.body)).toBeInTheDocument();
+      expect(feedbackFlowPropsSpy).not.toHaveBeenCalled();
+    });
+
+    it("피드백 의도로 comparing 진입 후 '새 답변으로 교체'가 성공하면 교체된 답변으로 FeedbackFlow가 렌더링되고 router.refresh는 호출되지 않는다", async () => {
+      // Given
+      const user = userEvent.setup();
+      const existingAnswer = buildExistingAnswer();
+      const replacedAnswer = buildExistingAnswer({ id: "a3", body: "다시 다듬은 답변" });
+      submitAnswerMock.mockResolvedValue({ kind: "already_answered", existingAnswer });
+      replaceAnswerMock.mockResolvedValue({ kind: "success", answer: replacedAnswer });
+      render(<AnswerForm questionId={QUESTION_ID} />);
+      await user.type(answerTextbox(), "새로 쓴 답변");
+      await user.click(feedbackButton());
+      await screen.findByText(existingAnswer.body);
+
+      // When
+      await user.click(replaceButton());
+
+      // Then
+      expect(
+        await screen.findByText(`FeedbackFlow 진입: ${replacedAnswer.id}`),
+      ).toBeInTheDocument();
+      expect(routerRefreshMock).not.toHaveBeenCalled();
+    });
+
+    it("피드백 의도로 comparing 진입 후 '기존 답변 유지'를 클릭하면 서버 호출 없이(submitAnswer/replaceAnswer 추가 호출 없음) draft를 지운 뒤 기존 답변으로 FeedbackFlow가 렌더링된다", async () => {
+      // Given
+      const user = userEvent.setup();
+      const existingAnswer = buildExistingAnswer();
+      submitAnswerMock.mockResolvedValue({ kind: "already_answered", existingAnswer });
+      render(<AnswerForm questionId={QUESTION_ID} />);
+      await user.type(answerTextbox(), "새로 쓴 답변");
+      await user.click(feedbackButton());
+      await screen.findByText(existingAnswer.body);
+      submitAnswerMock.mockClear();
+
+      // When
+      await user.click(keepButton());
+
+      // Then
+      expect(submitAnswerMock).not.toHaveBeenCalled();
+      expect(replaceAnswerMock).not.toHaveBeenCalled();
+      expect(
+        await screen.findByText(`FeedbackFlow 진입: ${existingAnswer.id}`),
+      ).toBeInTheDocument();
+      expect(routerRefreshMock).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(removeItemSpy).toHaveBeenCalledWith(DRAFT_KEY));
+    });
+
+    it("피드백 의도로 comparing 진입 후 '새 답변으로 교체'가 실패하면 comparing이 유지되고 에러 메시지가 표시되며 FeedbackFlow는 렌더되지 않는다", async () => {
+      // Given
+      const user = userEvent.setup();
+      const existingAnswer = buildExistingAnswer();
+      submitAnswerMock.mockResolvedValue({ kind: "already_answered", existingAnswer });
+      replaceAnswerMock.mockResolvedValue({
+        kind: "failed",
+        message: "일시적인 오류가 발생했습니다. 잠시 후 다시 시도해주세요.",
+      });
+      render(<AnswerForm questionId={QUESTION_ID} />);
+      await user.type(answerTextbox(), "새로 쓴 답변");
+      await user.click(feedbackButton());
+      await screen.findByText(existingAnswer.body);
+
+      // When
+      await user.click(replaceButton());
+
+      // Then
+      expect(
+        await screen.findByText("일시적인 오류가 발생했습니다. 잠시 후 다시 시도해주세요."),
+      ).toBeInTheDocument();
+      expect(newAnswerTextbox()).toBeInTheDocument();
+      expect(feedbackFlowPropsSpy).not.toHaveBeenCalled();
+    });
+
+    it("FeedbackFlow의 onDone이 호출되면 AnswerForm이 router.refresh()를 호출한다(렌더 우선순위 2번 — onDone={() => router.refresh()} 배선)", async () => {
+      // Given
+      const user = userEvent.setup();
+      submitAnswerMock.mockResolvedValue({
+        kind: "success",
+        answer: buildExistingAnswer(),
+        streak: { userId: "u1", current: 1, longest: 1, lastDate: "2026-08-25" },
+        streakUpdateFailed: false,
+      });
+      render(<AnswerForm questionId={QUESTION_ID} />);
+      await user.type(answerTextbox(), "내용");
+      await user.click(feedbackButton());
+      await screen.findByRole("button", { name: "FeedbackFlow 완료(테스트용)" });
+
+      // When
+      await user.click(feedbackFlowDoneButton());
+
+      // Then
+      expect(routerRefreshMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("submitAnswer가 실패(kind:'failed')를 반환하면 status가 error로 전환되고, textarea 내용이 보존되며 두 버튼 모두 재활성화된다", async () => {
+      // Given
+      const user = userEvent.setup();
+      submitAnswerMock.mockResolvedValue({
+        kind: "failed",
+        message: "일시적인 오류가 발생했습니다. 잠시 후 다시 시도해주세요.",
+      });
+      render(<AnswerForm questionId={QUESTION_ID} />);
+      await user.type(answerTextbox(), "긴 답변 초안");
+
+      // When
+      await user.click(feedbackButton());
+
+      // Then
+      expect(
+        await screen.findByText("일시적인 오류가 발생했습니다. 잠시 후 다시 시도해주세요."),
+      ).toBeInTheDocument();
+      expect(answerTextbox()).toHaveValue("긴 답변 초안");
+      expect(saveButton()).not.toBeDisabled();
+      expect(feedbackButton()).not.toBeDisabled();
     });
   });
 });

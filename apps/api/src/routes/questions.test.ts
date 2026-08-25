@@ -68,7 +68,7 @@ vi.mock("../middleware/requireAuthenticatedUser", () => authMock);
 // Bedrock 호출 래퍼 모킹 (유일한 AI 호출 경계)
 // ---------------------------------------------------------------------------
 const bedrockMock = vi.hoisted(() => ({
-  generateInterviewQuestions: vi.fn(),
+  invokeBedrockModel: vi.fn(),
 }));
 vi.mock("../lib/bedrockClient", () => bedrockMock);
 
@@ -209,7 +209,7 @@ beforeEach(() => {
     error: null,
   }));
   // 기본값: Bedrock은 유효한 15개를 반환한다
-  bedrockMock.generateInterviewQuestions.mockResolvedValue(bedrockJson(validItems(REQUESTED_QUESTION_COUNT)));
+  bedrockMock.invokeBedrockModel.mockResolvedValue(bedrockJson(validItems(REQUESTED_QUESTION_COUNT)));
 });
 
 describe("POST /api/questions/generate", () => {
@@ -230,8 +230,8 @@ describe("POST /api/questions/generate", () => {
         .send({ sourceId: source.id });
 
       // Then: prompt에 핵심 substring이 모두 포함된다
-      expect(bedrockMock.generateInterviewQuestions).toHaveBeenCalledTimes(1);
-      const prompt = bedrockMock.generateInterviewQuestions.mock.calls[0][0] as string;
+      expect(bedrockMock.invokeBedrockModel).toHaveBeenCalledTimes(1);
+      const prompt = bedrockMock.invokeBedrockModel.mock.calls[0][0] as string;
       expect(prompt).toContain("15년차 이상");
       expect(prompt).toContain("트레이드오프");
       expect(prompt).toContain("어떻게 생각하나요");
@@ -317,7 +317,7 @@ describe("POST /api/questions/generate", () => {
 
       // Then
       expect(res.status).toBe(201);
-      const prompt = bedrockMock.generateInterviewQuestions.mock.calls[0][0] as string;
+      const prompt = bedrockMock.invokeBedrockModel.mock.calls[0][0] as string;
       expect(prompt).toContain("이미 생성된 질문 목록");
       expect(prompt).toContain("A");
       expect(prompt).toContain("B");
@@ -389,7 +389,7 @@ describe("POST /api/questions/generate", () => {
       expect(res.status).toBe(201);
       expect(res.body.questions).toBeDefined();
       expect(res.body.question).toBeDefined();
-      const prompt = bedrockMock.generateInterviewQuestions.mock.calls[0][0] as string;
+      const prompt = bedrockMock.invokeBedrockModel.mock.calls[0][0] as string;
       expect(prompt).toContain("S2의 이력서 원문");
       const insertedRows = supabaseMock.questionsInsert.mock.calls[0][0] as Record<
         string,
@@ -412,7 +412,7 @@ describe("POST /api/questions/generate", () => {
       // Then
       expect(res.status).toBe(404);
       expect(res.body.error).toBe("source_not_found");
-      expect(bedrockMock.generateInterviewQuestions).not.toHaveBeenCalled();
+      expect(bedrockMock.invokeBedrockModel).not.toHaveBeenCalled();
     });
 
     it("type='resume' source는 없고 type='notion' source만 있으면 findLatestResumeSourceId가 찾지 못해 404 source_not_found를 받는다", async () => {
@@ -445,7 +445,7 @@ describe("POST /api/questions/generate", () => {
       // Then
       expect(res.status).toBe(400);
       expect(res.body.error).toBe("invalid_source_id");
-      expect(bedrockMock.generateInterviewQuestions).not.toHaveBeenCalled();
+      expect(bedrockMock.invokeBedrockModel).not.toHaveBeenCalled();
       expect(supabaseMock.from).not.toHaveBeenCalled();
     });
 
@@ -484,7 +484,7 @@ describe("POST /api/questions/generate", () => {
     it("Bedrock이 마크다운 코드펜스로 감싼 JSON을 반환해도 정상 파싱되어 201 응답을 받는다", async () => {
       // Given
       const app = buildApp();
-      bedrockMock.generateInterviewQuestions.mockResolvedValue(
+      bedrockMock.invokeBedrockModel.mockResolvedValue(
         fencedBedrockJson(validItems(REQUESTED_QUESTION_COUNT)),
       );
 
@@ -508,7 +508,7 @@ describe("POST /api/questions/generate", () => {
         { category: "카테고리", text: "가".repeat(501) },
         { category: "  ", text: "유효하지 않은 항목 3" },
       );
-      bedrockMock.generateInterviewQuestions.mockResolvedValue(bedrockJson(items));
+      bedrockMock.invokeBedrockModel.mockResolvedValue(bedrockJson(items));
 
       // When
       const res = await request(app)
@@ -526,7 +526,7 @@ describe("POST /api/questions/generate", () => {
       const app = buildApp();
       const items = validItems(7);
       items[6] = { ...items[0], category: "다른카테고리" };
-      bedrockMock.generateInterviewQuestions.mockResolvedValue(bedrockJson(items));
+      bedrockMock.invokeBedrockModel.mockResolvedValue(bedrockJson(items));
 
       // When
       const res = await request(app)
@@ -542,7 +542,7 @@ describe("POST /api/questions/generate", () => {
     it("Bedrock이 유효 항목 4개만 반환하면(MIN_VALID_QUESTIONS 미만) 500 generation_failed를 받고 어떤 row도 추가되지 않는다", async () => {
       // Given
       const app = buildApp();
-      bedrockMock.generateInterviewQuestions.mockResolvedValue(bedrockJson(validItems(4)));
+      bedrockMock.invokeBedrockModel.mockResolvedValue(bedrockJson(validItems(4)));
 
       // When
       const res = await request(app)
@@ -559,7 +559,7 @@ describe("POST /api/questions/generate", () => {
     it("정확히 MIN_VALID_QUESTIONS(5)개면 실패 없이 201로 성공 처리된다(경계값)", async () => {
       // Given
       const app = buildApp();
-      bedrockMock.generateInterviewQuestions.mockResolvedValue(
+      bedrockMock.invokeBedrockModel.mockResolvedValue(
         bedrockJson(validItems(MIN_VALID_QUESTIONS)),
       );
 
@@ -577,7 +577,7 @@ describe("POST /api/questions/generate", () => {
     it("Bedrock이 유효 항목 35개를 반환하면(MAX_QUESTIONS_STORED 초과) 앞 30개까지만 저장된다", async () => {
       // Given
       const app = buildApp();
-      bedrockMock.generateInterviewQuestions.mockResolvedValue(bedrockJson(validItems(35)));
+      bedrockMock.invokeBedrockModel.mockResolvedValue(bedrockJson(validItems(35)));
 
       // When
       const res = await request(app)
@@ -606,7 +606,7 @@ describe("POST /api/questions/generate", () => {
       // Then
       expect(res.status).toBe(404);
       expect(res.body.error).toBe("source_not_found");
-      expect(bedrockMock.generateInterviewQuestions).not.toHaveBeenCalled();
+      expect(bedrockMock.invokeBedrockModel).not.toHaveBeenCalled();
     });
 
     it("sourceId가 존재하지 않는 UUID를 가리키면 404 source_not_found를 받는다", async () => {
@@ -643,7 +643,7 @@ describe("POST /api/questions/generate", () => {
       // Then
       expect(res.status).toBe(400);
       expect(res.body.error).toBe("unsupported_source_type");
-      expect(bedrockMock.generateInterviewQuestions).not.toHaveBeenCalled();
+      expect(bedrockMock.invokeBedrockModel).not.toHaveBeenCalled();
     });
   });
 
@@ -664,13 +664,13 @@ describe("POST /api/questions/generate", () => {
       expect(res.status).toBe(401);
       expect(res.body.error).toBe("unauthorized");
       expect(supabaseMock.from).not.toHaveBeenCalled();
-      expect(bedrockMock.generateInterviewQuestions).not.toHaveBeenCalled();
+      expect(bedrockMock.invokeBedrockModel).not.toHaveBeenCalled();
     });
 
     it("Bedrock 호출 자체가 예외(타임아웃 등)를 던지면 500 generation_failed를 받고 어떤 row도 추가되지 않는다", async () => {
       // Given
       const app = buildApp();
-      bedrockMock.generateInterviewQuestions.mockRejectedValue(new Error("timeout"));
+      bedrockMock.invokeBedrockModel.mockRejectedValue(new Error("timeout"));
 
       // When
       const res = await request(app)
@@ -847,7 +847,7 @@ describe("GET /api/questions/today", () => {
 
       // And: fire-and-forget으로 트리거된 재생성이 (비동기로) 실제로 시도된다
       await vi.waitFor(() => {
-        expect(bedrockMock.generateInterviewQuestions).toHaveBeenCalledTimes(1);
+        expect(bedrockMock.invokeBedrockModel).toHaveBeenCalledTimes(1);
       });
     });
 
@@ -872,7 +872,7 @@ describe("GET /api/questions/today", () => {
       // Then
       expect(res.status).toBe(200);
       await new Promise((resolve) => setImmediate(resolve));
-      expect(bedrockMock.generateInterviewQuestions).not.toHaveBeenCalled();
+      expect(bedrockMock.invokeBedrockModel).not.toHaveBeenCalled();
     });
 
     it("미답변 질문이 3개(임계치 이하)지만 source가 하나도 없으면, 정상 응답을 받고 재생성은 트리거되지 않으며 에러도 발생하지 않는다", async () => {
@@ -898,7 +898,7 @@ describe("GET /api/questions/today", () => {
       expect(res.status).toBe(200);
       expect(res.body.question).not.toBeNull();
       await new Promise((resolve) => setImmediate(resolve));
-      expect(bedrockMock.generateInterviewQuestions).not.toHaveBeenCalled();
+      expect(bedrockMock.invokeBedrockModel).not.toHaveBeenCalled();
     });
   });
 
